@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- backup do Android (até o Android 11): saves e jogos vão, o PIN da nuvem (nuvem.txt, em texto) fica de fora -->
+<!-- backup do Android (até o Android 11): saves e jogos vão; o PIN da nuvem (nuvem.txt) e o token do
+     RetroAchievements (conquistas.txt), em texto, ficam de fora -->
 <full-backup-content>
     <include domain="file" path="." />
     <exclude domain="file" path="nuvem.txt" />
+    <exclude domain="file" path="conquistas.txt" />
 </full-backup-content>

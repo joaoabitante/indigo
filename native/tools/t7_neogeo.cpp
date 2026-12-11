@@ -1,7 +1,7 @@
 // Testes do Neo Geo (pasta de testes como argumento, normalmente /root/indigo-env/roms/neogeo, preparada pelo
 // t7_neogeo.sh):
 //  1. quadros: cada pacote de lista.txt (exemplos do ngdevkit) roda com a nullbios e é comparado ponto a ponto com
-//     os quadros do Geolith (ref/<nome>.ref, gravados pelo t7_neogeo_ref.c), no formato .zip do MAME e no .neo;
+//     o gabarito (ref/<nome>.hash: as respostas do Geolith, gravadas pelo Índigo), no formato .zip do MAME e no .neo;
 //  2. .zip e .neo do mesmo jogo dão os mesmos quadros e o mesmo som;
 //  3. save state: salvar -> rodar -> carregar -> rodar dá a mesma tela e o mesmo som; salvar -> carregar ->
 //     salvar dá os mesmos bytes; estados truncados/danificados são recusados sem travar;
@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/core/zip.h"
 #include "../src/neogeo/neogeo.h"
 
@@ -150,7 +151,39 @@ void testFrames(const std::string& dir, const std::string& lista, const std::str
     if (!(ss >> it.name >> it.file >> it.frames >> it.step)) continue;
     ss >> it.keys >> it.minEqual;
     Ref ref;
-    if (!readRef(dir + "/ref/" + prefixo + it.name + ".ref", ref)) { check(false, "referência de " + it.name); continue; }
+    if (!readRef(dir + "/ref/" + prefixo + it.name + ".ref", ref)) {
+      // gabarito: ref/<nome>.hash, o hash de cada quadro amostrado (as respostas do Geolith, gravadas pelo Índigo)
+      const std::string nome = prefixo + it.name;
+      it.name = nome;
+      std::vector<uint64_t> hz, hn;
+      runCompare(dir, it, "pacotes/" + it.file + ".zip", nullptr, hz);
+      runCompare(dir, it, "pacotes/" + it.file + ".neo", nullptr, hn);
+      if (gabarito::gravando()) {
+        std::string o;
+        char t[24];
+        for (uint64_t h : hz) { std::snprintf(t, sizeof t, "%016llx\n", static_cast<unsigned long long>(h)); o += t; }
+        gabarito::grava("neogeo", nome + ".hash", o);
+        check(hz == hn, nome + ": .zip e .neo dão os mesmos quadros");
+        continue;
+      }
+      std::vector<uint64_t> g;
+      {
+        std::ifstream hf(dir + "/ref/" + nome + ".hash");
+        for (std::string l; hf >> l;) g.push_back(std::stoull(l, nullptr, 16));
+      }
+      if (g.empty()) { check(false, "gabarito de " + nome); continue; }
+      int iz = 0, in = 0;
+      const int total = static_cast<int>(g.size());
+      for (int k = 0; k < total; k++) {
+        if (k < int(hz.size()) && hz[k] == g[k]) iz++;
+        if (k < int(hn.size()) && hn[k] == g[k]) in++;
+      }
+      std::printf("%-22s %d/%d quadros iguais ao gabarito (.zip), %d/%d (.neo)\n", nome.c_str(), iz, total, in, total);
+      check(iz * 100 >= total * it.minEqual, nome + ": quadros iguais ao gabarito (.zip)");
+      check(in * 100 >= total * it.minEqual, nome + ": quadros iguais ao gabarito (.neo)");
+      check(hz == hn, nome + ": .zip e .neo dão os mesmos quadros");
+      continue;
+    }
     it.name = prefixo + it.name;
     std::vector<uint64_t> hz, hn;
     const int badZip = runCompare(dir, it, "pacotes/" + it.file + ".zip", &ref, hz);
@@ -311,13 +344,21 @@ void testAudio(const std::string& dir) {
     if (!(ss >> it.name >> it.file >> it.frames >> it.step)) continue;
     ss >> it.keys;
     std::vector<uint8_t> aud;
-    if (!readFile(dir + "/ref/" + it.name + ".aud", aud)) continue;
+    // gabarito: ref/<nome>.vol, o volume (RMS) de cada trecho de 60 quadros; o .aud antigo ainda vale
+    std::vector<double> volGab;
+    {
+      std::ifstream vf(dir + "/ref/" + it.name + ".vol");
+      for (double v; vf >> v;) volGab.push_back(v);
+    }
+    const bool gravar = gabarito::gravando() && (it.name == "som-teste" || it.name == "sound-music");
+    if (!readFile(dir + "/ref/" + it.name + ".aud", aud) && volGab.empty() && !gravar) continue;
     const size_t refN = aud.size() / 4;
     it.frames = 900;
     it.step = 900;
     std::vector<uint64_t> hz;
     std::vector<float> mine;
     runCompare(dir, it, "pacotes/" + it.file + ".zip", nullptr, hz, &mine);
+    std::string volGravado;
     // trechos de 15 quadros: RMS do Geolith (16 bits) e do Índigo (float, 44100 Hz)
     const int W = 60;
     const double refPerFrame = static_cast<double>(refN) / 900.0, minePerFrame = (mine.size() / 2) / 900.0;
@@ -335,14 +376,17 @@ void testAudio(const std::string& dir) {
       for (size_t i = m0; i < m1 && 2 * i + 1 < mine.size(); i++) em += mine[2 * i] * mine[2 * i] + mine[2 * i + 1] * mine[2 * i + 1];
       er = std::sqrt(er / std::max<double>(1, 2.0 * (r1 - r0)));
       em = std::sqrt(em / std::max<double>(1, 2.0 * (m1 - m0)));
+      if (aud.empty()) er = size_t(windows) < volGab.size() ? volGab[size_t(windows)] : 0;
+      if (gravar) { char t[24]; std::snprintf(t, sizeof t, "%.6f\n", em); volGravado += t; }
       sumR += er; sumM += em;
       windows++;
       if (er < 0.002) { silentRef++; if (em < 0.01) agree++; }
       else if (em > er / 1.5 && em < er * 1.5) agree++;
     }
-    std::printf("som %-14s %d/%d trechos com volume parecido ao do Geolith (média %.4f x %.4f, %d trechos mudos)\n",
+    if (gravar) { gabarito::grava("neogeo", it.name + ".vol", volGravado); continue; }
+    std::printf("som %-14s %d/%d trechos com volume parecido ao do gabarito (média %.4f x %.4f, %d trechos mudos)\n",
                 it.name.c_str(), agree, windows, sumM / windows, sumR / windows, silentRef);
-    check(agree * 10 >= windows * 8, it.name + ": volume do som parecido com o do Geolith");
+    check(agree * 10 >= windows * 8, it.name + ": volume do som parecido com o do gabarito");
   }
 }
 

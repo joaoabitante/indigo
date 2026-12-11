@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -35,6 +36,7 @@
 #include "core/backup.h"
 #include "core/safe.h"
 #include "cloud.h"
+#include "conquistas_app.h"
 #include "core/zip.h"
 #include "cps/games.h"
 #include "files.h"
@@ -97,7 +99,7 @@ Uint32 EVENT_SAVE_BACKUP = 0;
 Uint32 EVENT_ADD_FOLDER = 0;
 
 // páginas e itens do menu
-enum Page { P_MAIN, P_SAVE_STATE, P_LOAD_STATE, P_HISTORY, P_BACKUP, P_CLOUD, P_PIN, P_CONTROLS, P_CAPTURE, P_SHELF, P_FOLDERS, P_ABOUT, P_SETTINGS };
+enum Page { P_MAIN, P_SAVE_STATE, P_LOAD_STATE, P_HISTORY, P_BACKUP, P_CLOUD, P_PIN, P_CONTROLS, P_CAPTURE, P_SHELF, P_FOLDERS, P_ABOUT, P_SETTINGS, P_RA, P_RA_LOGIN };
 constexpr size_t START_RECENT = 5;   // jogos recentes na tela inicial (o resto fica na estante)
 constexpr int SHELF_PAGE = 8;        // jogos por página da estante
 
@@ -116,6 +118,7 @@ enum MenuId {
   M_FILTER, M_CONTROLS_PAGE, M_MAP_PAD, M_MAP_KEYS, M_MAP_DEFAULT, M_CAPTURE_SKIP, M_CAPTURE_CANCEL, M_CAPTURE_INFO,
   M_SHELF_PAGE, M_SHELF_CONSOLE, M_SHELF_NEXT, M_SHELF_PREV, M_FAV, M_COVER, M_FOLDERS_PAGE, M_FOLDER_ADD, M_ABOUT_PAGE, M_ABOUT_NEWER, M_ABOUT_OLDER, M_ASSOCIATE, M_START_FULL, M_VB_3D, M_INFO, M_SETTINGS_PAGE, M_TEST_SOUND,
   M_INTEGER, M_UI_SIZE, M_PS1_RES, M_DISK_SIDE, M_SGB, M_PLAYER2, M_DS_LAYOUT,
+  M_RA_PAGE, M_RA_LOGIN, M_RA_USER, M_RA_PASS, M_RA_OK, M_RA_LOGOUT,
   M_PIN_DIGIT = 80, M_SLOT = 100, M_FOLDER_DEL = 900, M_SHELF_ITEM = 1000, M_RECENT = 200, M_VERSION = 300
 };
 
@@ -362,6 +365,7 @@ public:
     if (!mobile_ && (startFullscreen_ || forceFullscreen_) && !fullscreen_) toggleFullscreen();
     refreshLibrary();
     startCloud();
+    startConquistas();
     rebuildMenu();
     return true;
   }
@@ -797,6 +801,7 @@ public:
     // Só depois que o núcleo aceitou o arquivo (antes disso não se grava nada vindo de outro app)
     if (toLibrary && writeFile(lib, rom)) path = lib;
     startGame(std::move(core), ident.saveKey, ident.sys, base, key, savePath, haveSave, haveBios, resume, mobile_ ? path : origin);
+    raAbrir(rom, name);
   }
 
   // abre um CD (.cue/.chd/.iso): o núcleo lê a imagem do arquivo aos poucos, sem carregar o disco na memória
@@ -927,7 +932,12 @@ public:
     if (resume) {
       std::vector<uint8_t> st;
       try {
-        if (readFile(autoStatePath(), st)) { core_->loadState(st); core_->followHostClock(); note = " · continuando de onde parou"; }
+        if (readFile(autoStatePath(), st)) {
+          core_->loadState(st);
+          core_->followHostClock();
+          note = " · continuando de onde parou";
+          raLerProgresso(autoStatePath());  // vale quando as conquistas do jogo terminarem de carregar
+        }
       } catch (const std::exception&) {
         note = " · não deu para continuar (estado incompatível)";
       }
@@ -972,13 +982,17 @@ public:
         const int frames = turbo ? 4 : 1;
         for (int i = 0; i < frames; i++) {
           core_->runFrame();
+          if (ra_) ra_->quadro();  // conquistas: confere a memória depois de cada quadro (também os acelerados)
           drainAudio(!turbo);
         }
         if (auto* p = dynamic_cast<indigo::ps1::Ps1Core*>(core_.get())) ps1Rumble(*p);
         if (++frameCount_ % 120 == 0) flushSave(true);
       } else {
         ++frameCount_;
+        // pausado ou no menu: o rcheevos mantém a sessão viva (ping) e reenvia o que ficou pendente
+        if (ra_ && core_ && SDL_GetTicks() >= raOcioso_) { ra_->ocioso(); raOcioso_ = SDL_GetTicks() + 1000; }
       }
+      raPump();
       pollCloud();
       render();
       if (!mobile_) updateTitle();
@@ -993,6 +1007,8 @@ public:
   }
 
   ~App() {
+    raRede_.reset();  // espera a thread de rede antes do SDL_Quit
+    ra_.reset();
     clearThumbs();
     for (auto& [k, t] : covers_) if (t) SDL_DestroyTexture(t);
     screen_.reset();
@@ -1028,8 +1044,13 @@ private:
     flushSave();
     if (uploadAt_) { uploadAt_ = 0; uploadOpenSave(); }
     writeFile(autoStatePath(), core_->saveState());
+    raGravarProgresso(autoStatePath());
     // capa automática: a tela do jogo na hora de fechar, se o jogo ainda não tem capa
     if (SDL_Time t; !fileTime(coverPath(romKey_), t)) writeCover();
+    if (ra_) ra_->fecharJogo();  // antes de o núcleo sumir: o rcheevos lê a memória dele
+    raTemProgPend_ = false;
+    raRom_.clear();
+    raNome_.clear();
     core_.reset();
     clearThumbs();
   }
@@ -1081,7 +1102,7 @@ private:
         break;
       case SDL_EVENT_WILL_ENTER_BACKGROUND: case SDL_EVENT_DID_ENTER_BACKGROUND: case SDL_EVENT_TERMINATING:
         flushSave();
-        if (core_) writeFile(autoStatePath(), core_->saveState());
+        if (core_) { writeFile(autoStatePath(), core_->saveState()); raGravarProgresso(autoStatePath()); }
         saveSettings();
         keyboard_ = 0; turboKey_ = false; touch_.clear();
         if (core_ && !menuOpen_) openMenu();
@@ -1115,13 +1136,35 @@ private:
         }
         break;
       case SDL_EVENT_TEXT_INPUT:
-        if (page_ == P_PIN && ev.text.text) {
+        if (page_ == P_RA_LOGIN && ev.text.text) {
+          std::string& campo = raCampo_ == 0 ? raUsuario_ : raSenha_;
+          for (const char* c = ev.text.text; *c; c++)
+            if (static_cast<unsigned char>(*c) >= 0x20 && *c != 0x7F && campo.size() < 64) campo += *c;
+          rebuildMenu();
+        } else if (page_ == P_PIN && ev.text.text) {
           for (const char* c = ev.text.text; *c; c++)
             if (static_cast<unsigned char>(*c) >= 0x20 && *c != 0x7F && pinDraft_.size() < 64) pinDraft_ += *c;
           rebuildMenu();
         }
         break;
       case SDL_EVENT_KEY_DOWN:
+        if (page_ == P_RA_LOGIN && menuVisible()) {
+          std::string& campo = raCampo_ == 0 ? raUsuario_ : raSenha_;
+          if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
+            // apaga um caractere UTF-8 inteiro
+            while (!campo.empty() && (static_cast<unsigned char>(campo.back()) & 0xC0) == 0x80) campo.pop_back();
+            if (!campo.empty()) campo.pop_back();
+            rebuildMenu();
+            break;
+          }
+          if (ev.key.scancode == SDL_SCANCODE_TAB) { activate(raCampo_ == 0 ? M_RA_PASS : M_RA_USER); break; }
+          if (ev.key.scancode == SDL_SCANCODE_RETURN || ev.key.scancode == SDL_SCANCODE_KP_ENTER) {
+            activate(raCampo_ == 0 ? M_RA_PASS : M_RA_OK);
+            break;
+          }
+          if (ev.key.scancode == SDL_SCANCODE_ESCAPE || ev.key.scancode == SDL_SCANCODE_AC_BACK) { menuBack(); break; }
+          if (ev.key.scancode != SDL_SCANCODE_UP && ev.key.scancode != SDL_SCANCODE_DOWN) break;  // letras vêm pelo TEXT_INPUT
+        }
         if (page_ == P_PIN && menuVisible()) {
           if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) { if (!pinDraft_.empty()) pinDraft_.pop_back(); rebuildMenu(); break; }
           if (ev.key.scancode == SDL_SCANCODE_RETURN || ev.key.scancode == SDL_SCANCODE_KP_ENTER) { activate(M_PIN_OK); break; }
@@ -1235,7 +1278,7 @@ private:
     if (!down || k.repeat) return;
     switch (k.scancode) {
       case SDL_SCANCODE_O: if (ctrl) showOpenDialog(); break;
-      case SDL_SCANCODE_R: if (ctrl && core_) { core_->reset(); status("Jogo reiniciado"); } break;
+      case SDL_SCANCODE_R: if (ctrl && core_) { core_->reset(); raReiniciou(); status("Jogo reiniciado"); } break;
       case SDL_SCANCODE_F4: if (core_) nextDiskSide(); break;  // durante o jogo (na biblioteca não há disco)
       case SDL_SCANCODE_F5: saveState(slot_); break;
       case SDL_SCANCODE_F8: loadState(slot_); break;
@@ -1524,6 +1567,7 @@ private:
     if (!core_) return;
     slot_ = slot;
     if (!writeFile(statePath(slot), core_->saveState())) { status("Não foi possível salvar o estado"); return; }
+    raGravarProgresso(statePath(slot));
     // miniatura: a tela do jogo no momento ("ITH1", largura, altura, pixels RGBA)
     const std::vector<uint8_t> th = thumbBytes();
     writeFile(thumbPath(slot), th);
@@ -1542,6 +1586,7 @@ private:
     try {
       core_->loadState(st);
       core_->followHostClock();
+      raLerProgresso(statePath(slot));
       saveAfterState_ = core_->hasSave();  // o estado traz o save do cartucho junto: grava no arquivo também
       if (audio_) SDL_ClearAudioStream(audio_);
       status("Estado " + std::to_string(slot) + " carregado");
@@ -1626,6 +1671,7 @@ private:
     uploadAt_ = SDL_GetTicks() + CLOUD_UPLOAD_DELAY;
     core_->importSave(data);
     core_->reset();  // o jogo lê o save ao ligar
+    raReiniciou();
     if (audio_) SDL_ClearAudioStream(audio_);
     status("Save restaurado; o jogo foi reiniciado");
   }
@@ -2033,7 +2079,7 @@ private:
       // o jogo aberto pode ter recebido um save novo: recarrega só se o arquivo do disco mudou com o backup
       // (comparar com exportSave() falharia em núcleos cujo save muda a cada quadro, como o Game & Watch)
       std::vector<uint8_t> sv;
-      if (readFile(savePath_, sv) && sv != saveAntes) { core_->importSave(sv); core_->reset(); status("Save do backup carregado; o jogo foi reiniciado"); }
+      if (readFile(savePath_, sv) && sv != saveAntes) { core_->importSave(sv); core_->reset(); raReiniciou(); status("Save do backup carregado; o jogo foi reiniciado"); }
     }
   }
 
@@ -2147,12 +2193,174 @@ private:
   }
   void showPage(Page p) { page_ = p; menu_.sel = 0; rebuildMenu(); }
 
+  // ---------------- RetroAchievements (casual; plano em RETROACHIEVEMENTS.md)
+  // A rede roda na thread de conquistas_app; aqui, a cada volta do laço, os pedidos vão para ela, as respostas
+  // voltam para o rcheevos e os eventos viram avisos na tela.
+  void startConquistas() {
+    if (!indigo::conquistas_app::disponivel()) return;
+    ra_ = std::make_unique<indigo::conquistas::Cliente>(nullptr, INDIGO_VERSION, indigo::conquistas_app::sistema());
+    raRede_ = std::make_unique<indigo::conquistas_app::Rede>();
+    std::string u, t;
+    if (indigo::conquistas_app::lerConta(configDir_ + "conquistas.txt", u, t)) {
+      raEntrando_ = true;
+      ra_->entrarComToken(u, t);
+    }
+  }
+
+  void raPump() {
+    if (!ra_) return;
+    uint64_t id = 0;
+    indigo::conquistas::Pedido p;
+    while (ra_->proximoPedido(id, p)) raRede_->enviar(id, std::move(p));
+    indigo::conquistas::Resposta r;
+    while (raRede_->receber(id, r)) ra_->entregar(id, r);
+    bool mudou = false;
+    for (const auto& e : ra_->eventos()) mudou |= raEvento(e);
+    if (mudou && menuVisible() && (page_ == P_RA || page_ == P_RA_LOGIN)) rebuildMenu();
+    // um aviso por vez (vários eventos podem chegar no mesmo quadro)
+    if (!raAvisos_.empty() && SDL_GetTicks() >= statusUntil_) {
+      status(raAvisos_.front());
+      raAvisos_.pop_front();
+    }
+  }
+
+  void raAviso(const std::string& s) {
+    if (raAvisos_.size() < 20) raAvisos_.push_back(s);
+  }
+
+  // devolve true se a página de conquistas precisa ser refeita
+  bool raEvento(const indigo::conquistas::Evento& e) {
+    using E = indigo::conquistas::Evento;
+    switch (e.tipo) {
+      case E::Entrou:
+        raEntrando_ = false;
+        if (e.texto.empty()) {
+          indigo::conquistas_app::gravarConta(configDir_ + "conquistas.txt", ra_->usuario(), ra_->token());
+          raSenha_.clear();
+          raAviso("Conquistas: conta " + ra_->usuario());
+          if (page_ == P_RA_LOGIN) { SDL_StopTextInput(win_); page_ = P_RA; }
+          // jogo já aberto antes do login: procura as conquistas dele agora
+          if (core_ && !raRom_.empty() && !ra_->jogoCarregado()) ra_->abrirJogo(core_.get(), raRom_, raNome_);
+        } else {
+          raAviso("Conquistas: " + e.texto);
+        }
+        return true;
+      case E::JogoAberto:
+        if (e.texto.empty()) {
+          if (raTemProgPend_) { ra_->carregarProgresso(raProgPend_); raTemProgPend_ = false; }
+          const auto l = ra_->lista();
+          size_t ganhas = 0;
+          for (const auto& c : l) ganhas += c.ganha;
+          raAviso(ra_->jogoTitulo() + ": " + std::to_string(ganhas) + " de " + std::to_string(l.size()) + " conquistas (casual)");
+        } else if (ra_->logado()) {
+          raAviso("Conquistas: " + e.texto);
+        }
+        raTemProgPend_ = false;
+        return true;
+      case E::Conquista:
+        raAviso("Conquista: " + e.titulo + " (" + std::to_string(e.pontos) + " pontos)");
+        return true;
+      case E::ProgressoMostra: raAviso(e.titulo + ": " + e.texto); return false;
+      case E::DesafioMostra: raAviso("Desafio: " + e.titulo); return false;
+      case E::PlacarComeca: raAviso("Placar: " + e.titulo); return false;
+      case E::PlacarFalha: raAviso("Placar perdido: " + e.titulo); return false;
+      case E::PlacarEnvia: raAviso("Placar enviado: " + e.titulo + (e.texto.empty() ? "" : " (" + e.texto + ")")); return false;
+      case E::JogoCompleto: raAviso("Todas as conquistas do jogo!"); return true;
+      case E::Reiniciar:
+        if (core_) { core_->reset(); raReiniciou(); }
+        return false;
+      case E::ErroServidor: raAviso("RetroAchievements: " + e.texto); return false;
+      case E::SemConexao: raAviso("Conquistas: sem conexão (o desbloqueio vai quando a internet voltar)"); return false;
+      case E::Reconectou: raAviso("Conquistas: conexão de volta"); return false;
+      default: return false;
+    }
+  }
+
+  // jogo de cartucho aberto: guarda a ROM (para procurar de novo depois do login) e procura as conquistas
+  void raAbrir(const std::vector<uint8_t>& rom, const std::string& nome) {
+    if (!ra_ || !core_) return;
+    raRom_.clear();
+    raNome_.clear();
+    if (!core_->raConsole()) return;  // console ainda sem conquistas no Índigo
+    raRom_ = rom;
+    raNome_ = nome;
+    if (ra_->logado()) ra_->abrirJogo(core_.get(), raRom_, raNome_);
+  }
+
+  void raReiniciou() {
+    if (ra_ && ra_->jogoCarregado()) ra_->reiniciou();
+  }
+
+  // progresso das conquistas ao lado do estado (<estado>.ra), para o formato dos estados não mudar
+  void raGravarProgresso(const std::string& estado) {
+    if (!ra_ || !ra_->jogoCarregado()) return;
+    const std::vector<uint8_t> p = ra_->progresso();
+    if (p.empty()) SDL_RemovePath((estado + ".ra").c_str());
+    else writeFile(estado + ".ra", p);
+  }
+  // carregar estado: o progresso de quando ele foi salvo (sem o arquivo .ra, as conquistas recomeçam do zero)
+  void raLerProgresso(const std::string& estado) {
+    if (!ra_) return;
+    std::vector<uint8_t> p;
+    if (!readFile(estado + ".ra", p)) p.clear();
+    if (ra_->jogoCarregado()) {
+      ra_->carregarProgresso(p);
+    } else {
+      raProgPend_ = std::move(p);  // o jogo ainda está carregando: aplica quando terminar
+      raTemProgPend_ = true;
+    }
+  }
+
+  void raPagina() {
+    menu_.title = "Conquistas (RetroAchievements)";
+    if (!ra_) {
+      menu_.items.push_back({"Voltar", M_BACK});
+      menu_.hint = "Por enquanto só no Windows e no Android";
+      return;
+    }
+    if (!ra_->logado()) {
+      menu_.items.push_back({raEntrando_ ? "Entrando..." : "Entrar na conta...", M_RA_LOGIN});
+      menu_.items.push_back({"Voltar", M_BACK});
+      menu_.hint = "Em teste · conta do retroachievements.org";
+      return;
+    }
+    menu_.items.push_back({"Conta: " + ra_->usuario(), M_INFO});
+    if (core_ && ra_->jogoCarregado()) {
+      const auto l = ra_->lista();
+      size_t ganhas = 0;
+      for (const auto& c : l) ganhas += c.ganha;
+      menu_.items.push_back({ra_->jogoTitulo() + ": " + std::to_string(ganhas) + " de " + std::to_string(l.size()), M_INFO});
+      for (const auto& c : l) {
+        std::string t = (c.ganha ? "[ok] " : "[  ] ") + c.titulo + " (" + std::to_string(c.pontos) + ")";
+        if (!c.ganha && !c.progresso.empty()) t += " " + c.progresso;
+        menu_.items.push_back({t, M_INFO});
+      }
+    } else if (core_ && !raRom_.empty()) {
+      menu_.items.push_back({ra_->ocupado() ? "Procurando as conquistas do jogo..." : "Este jogo não tem conquistas no site", M_INFO});
+    } else if (core_) {
+      menu_.items.push_back({"Este console ainda não tem conquistas no Índigo", M_INFO});
+    }
+    menu_.items.push_back({"Sair da conta", M_RA_LOGOUT});
+    menu_.items.push_back({"Voltar", M_BACK});
+    menu_.hint = "Em teste · modo casual (estados liberados)";
+  }
+
+  void raPaginaLogin() {
+    menu_.title = "Entrar no RetroAchievements";
+    menu_.items.push_back({"Usuário: " + (raUsuario_.empty() ? std::string("(toque para digitar)") : raUsuario_) + (raCampo_ == 0 ? "  <" : ""), M_RA_USER});
+    menu_.items.push_back({"Senha: " + (raSenha_.empty() ? std::string("(toque para digitar)") : std::string(raSenha_.size(), '*')) + (raCampo_ == 1 ? "  <" : ""), M_RA_PASS});
+    menu_.items.push_back({raEntrando_ ? "Entrando..." : "Entrar", M_RA_OK});
+    menu_.items.push_back({"Voltar", M_BACK});
+    menu_.hint = "A senha não fica guardada no aparelho";
+  }
+
   // "voltar": de uma página para o menu principal; do menu principal para o jogo
   void menuBack() {
     if (page_ == P_PIN) { SDL_StopTextInput(win_); showPage(P_CLOUD); return; }
+    if (page_ == P_RA_LOGIN) { SDL_StopTextInput(win_); raSenha_.clear(); showPage(P_RA); return; }
     if (!core_) {
       // as páginas abertas pelos Ajustes voltam para os Ajustes
-      if (page_ == P_BACKUP || page_ == P_CLOUD || page_ == P_CONTROLS || page_ == P_FOLDERS || page_ == P_ABOUT) showPage(P_SETTINGS);
+      if (page_ == P_BACKUP || page_ == P_CLOUD || page_ == P_CONTROLS || page_ == P_FOLDERS || page_ == P_ABOUT || page_ == P_RA) showPage(P_SETTINGS);
       else if (page_ != P_MAIN) showPage(P_MAIN);
       return;
     }
@@ -2254,6 +2462,10 @@ private:
       menu_.items = {{"Exportar com as ROMs", M_EXPORT_ROMS}, {"Exportar só os saves", M_EXPORT_SAVES},
                      {"Importar backup...", M_IMPORT}, {"Voltar", M_BACK}};
       menu_.hint = "O mesmo formato do site: leva jogos, saves e versões anteriores";
+    } else if (page_ == P_RA) {
+      raPagina();
+    } else if (page_ == P_RA_LOGIN) {
+      raPaginaLogin();
     } else if (core_) {
       page_ = P_MAIN;
       menu_.title = indigo::ui::toAscii(core_->title().empty() ? romBase_ : core_->title());
@@ -2277,6 +2489,7 @@ private:
       menu_.items.push_back({"Controles...", M_CONTROLS_PAGE});
       if (core_->hasSave()) menu_.items.push_back({"Versões anteriores do save", M_HISTORY_PAGE});
       menu_.items.push_back({"Nuvem dos saves...", M_CLOUD_PAGE});
+      menu_.items.push_back({"Conquistas...", M_RA_PAGE});
       menu_.items.push_back({"Abrir outro jogo", M_OPEN});
       menu_.items.push_back({frontend_ ? "Fechar o jogo e voltar" : "Fechar o jogo", M_CLOSE});
       if (!mobile_) menu_.items.push_back({"Sair do Índigo", M_QUIT});
@@ -2286,6 +2499,7 @@ private:
       if (!mobile_) menu_.items.push_back({"Pastas de jogos...", M_FOLDERS_PAGE});
       menu_.items.push_back({"Backup (.indigo)...", M_BACKUP_PAGE});
       menu_.items.push_back({"Nuvem dos saves...", M_CLOUD_PAGE});
+      menu_.items.push_back({"Conquistas...", M_RA_PAGE});
       menu_.items.push_back({"Controles...", M_CONTROLS_PAGE});
       if (!mobile_) menu_.items.push_back({std::string("Tela cheia ao abrir: ") + (startFullscreen_ ? "sim" : "não"), M_START_FULL});
       menu_.items.push_back({std::string("Tamanho da imagem: ") + (integerScale_ ? "pixels perfeitos" : "preencher a tela"), M_INTEGER});
@@ -2545,12 +2759,43 @@ private:
       return;
     }
     switch (id) {
+      case M_RA_PAGE: showPage(P_RA); break;
+      case M_RA_LOGIN:
+        if (!ra_ || raEntrando_) break;
+        raCampo_ = raUsuario_.empty() ? 0 : 1;
+        raSenha_.clear();
+        showPage(P_RA_LOGIN);
+        SDL_StartTextInput(win_);
+        break;
+      case M_RA_USER: case M_RA_PASS:
+        raCampo_ = id == M_RA_USER ? 0 : 1;
+        rebuildMenu();
+        menu_.sel = raCampo_;
+        SDL_StartTextInput(win_);  // no celular, mostra o teclado de novo se ele foi fechado
+        break;
+      case M_RA_OK:
+        if (!ra_ || raEntrando_) break;
+        if (raUsuario_.empty() || raSenha_.empty()) { status("Digite o usuário e a senha"); break; }
+        raEntrando_ = true;
+        ra_->entrar(raUsuario_, raSenha_);
+        raSenha_.clear();  // a senha já foi para o pedido; não fica na memória do app
+        rebuildMenu();
+        break;
+      case M_RA_LOGOUT:
+        if (!ra_) break;
+        ra_->fecharJogo();
+        ra_->sair();
+        indigo::conquistas_app::gravarConta(configDir_ + "conquistas.txt", "", "");
+        status("Saiu da conta do RetroAchievements");
+        rebuildMenu();
+        break;
       case M_RESUME: closeMenu(); break;
       case M_SAVE_PAGE: showPage(P_SAVE_STATE); menu_.sel = slot_ - 1; updateSlotPreview(); break;
       case M_LOAD_PAGE: showPage(P_LOAD_STATE); menu_.sel = slot_ - 1; updateSlotPreview(); break;
       case M_HISTORY_PAGE: showPage(P_HISTORY); break;
       case M_BACK:
         if (page_ == P_PIN) { SDL_StopTextInput(win_); showPage(P_CLOUD); break; }
+        if (page_ == P_RA_LOGIN) { SDL_StopTextInput(win_); raSenha_.clear(); showPage(P_RA); break; }
         menuBack();
         break;
       case M_BACKUP_PAGE: showPage(P_BACKUP); break;
@@ -2691,7 +2936,7 @@ private:
       case M_EXPORT_SAVES: askExport(false); showPage(P_MAIN); break;
       case M_IMPORT: showOpenDialog(); showPage(P_MAIN); break;
       case M_FAST: fastOn_ = !fastOn_; rebuildMenu(); break;
-      case M_RESET: if (core_) { core_->reset(); status("Jogo reiniciado"); } closeMenu(); break;
+      case M_RESET: if (core_) { core_->reset(); raReiniciou(); status("Jogo reiniciado"); } closeMenu(); break;
       case M_PALETTE: palette_ = (palette_ + 1) % NUM_PALETTES; applyPalette(); rebuildMenu(); break;
       case M_OPEN: showOpenDialog(); break;
       case M_CONTINUE: if (!library_.empty()) openFile(library_[0], true); break;
@@ -3170,6 +3415,17 @@ private:
   int cloudUp_ = 0, cloudDown_ = 0, cloudPending_ = 0;
   std::map<std::string, Ident> idents_;
   std::string lastSyncReason_;
+  // conquistas (RetroAchievements)
+  std::unique_ptr<indigo::conquistas::Cliente> ra_;
+  std::unique_ptr<indigo::conquistas_app::Rede> raRede_;
+  std::string raUsuario_, raSenha_;  // rascunho do login; a senha sai da memória assim que o pedido é feito
+  int raCampo_ = 0;                  // campo do login em que o teclado escreve: 0 = usuário, 1 = senha
+  bool raEntrando_ = false;
+  std::deque<std::string> raAvisos_;
+  std::vector<uint8_t> raRom_, raProgPend_;  // ROM do jogo aberto (procura de novo depois do login); progresso a aplicar
+  std::string raNome_;
+  bool raTemProgPend_ = false;
+  uint64_t raOcioso_ = 0;
   int slot_ = 1, palette_ = 0;
   Page page_ = P_MAIN;
   uint64_t frameCount_ = 0;

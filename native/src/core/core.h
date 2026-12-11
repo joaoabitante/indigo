@@ -78,7 +78,28 @@ public:
   virtual void loadState(const std::vector<uint8_t>& state) = 0;  // lança std::runtime_error se incompatível
   // chamado pelo app depois de carregar um estado: relógios de cartucho voltam para a hora do aparelho
   virtual void followHostClock() {}
+
+  // RetroAchievements: o console na numeração do rcheevos (RC_CONSOLE_*, em rc_consoles.h; 0 = sem conquistas)
+  // e a leitura da memória no endereço que o RetroAchievements usa (o mapa de cada console está em
+  // third_party/rcheevos/src/rcheevos/consoleinfo.c). Copia até n bytes a partir de address e devolve quantos
+  // copiou (0 = endereço fora do mapa). Não pode ter efeito no console (é só leitura de RAM, nunca de E/S).
+  virtual int raConsole() const { return 0; }
+  virtual uint32_t raRead(uint32_t /*address*/, uint8_t* /*buffer*/, uint32_t /*n*/) { return 0; }
 };
+
+// ajuda para os raRead: byte(a) devolve o byte no endereço a do RetroAchievements, ou -1 fora do mapa
+// (a cópia para no primeiro endereço fora). Áreas de E/S dentro do mapa devolvem 0 (ler registrador pode
+// ter efeito no console).
+template <class F>
+uint32_t raCopy(uint32_t address, uint8_t* buffer, uint32_t n, F&& byte) {
+  uint32_t done = 0;
+  for (; done < n; done++) {
+    const int v = byte(address + done);
+    if (v < 0) break;
+    buffer[done] = static_cast<uint8_t>(v);
+  }
+  return done;
+}
 
 // escolhe o núcleo pelo conteúdo/extensão da ROM; devolve nullptr se não reconhecer.
 // gbaBios: BIOS original do GBA (opcional, 16 KB); sem ela o núcleo usa a BIOS própria (HLE)

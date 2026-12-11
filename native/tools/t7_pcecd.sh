@@ -1,12 +1,12 @@
 #!/bin/sh
 # Prepara os testes do PC Engine CD em /root/indigo-env/roms/pcecd (ou na pasta dada). Precisa do t7_pce.sh
-# antes (usa o pceas do HuC e o Mesen 2 já compilados em roms/pce/src). Nenhum System Card de verdade entra:
+# antes (usa o pceas do HuC já compilado em roms/pce/src). Nenhum System Card de verdade entra:
 #  - disco/teste.cue + .bin: disco sintético (t7_pcecd_disco.py): dados em padrão, ADPCM, faixas de áudio
 #  - cards/card1-4.pce: System Cards de teste próprios (t7_pcecd_card.asm + t7_pcecd_t1-4.asm), montados com o pceas
 #  - elmer/: scsitest e okitest do John Brandwood (HuC, licença Boost), HuCards que acionam o CD sem BIOS,
 #    com os discos deles (o .wav do scsitest vira .bin)
-#  - ref/t7_pcecd_mesen: o Mesen 2 com o System Card dado no lugar do syscard3.pce (t7_pcecd_mesen.cc), que
-#    grava em ref/<caso>.mesen.txt o hash de cada quadro e em ref/<caso>.mesen.raw o som
+#  - ref/: o gabarito (native/tests/gabarito/pcecd, veja tools/gabarito.sh): o hash de cada quadro e o resumo do
+#    som de cada caso. Não compila nem roda outros emuladores.
 # Depois: indigo-t7_pcecd /root/indigo-env/roms/pcecd
 set -e
 DEST=${1:-/root/indigo-env/roms/pcecd}
@@ -51,29 +51,9 @@ for i in range(0, len(a), 2):
     open(a[i + 1], 'wb').write((d * (0x40000 // len(d) + 1))[:0x40000])
 EOF
 
-# ---------------------------------------------------------------- régua: Mesen 2
-M=$PCE/src/mesen2
-if [ ! -x ref/t7_pcecd_mesen ] || [ "$HERE/t7_pcecd_mesen.cc" -nt ref/t7_pcecd_mesen ]; then
-  (cd "$M" && g++ -O2 --std=c++17 -I "$M" -I "$M/Core" -I "$M/Utilities" -o "$DEST/ref/t7_pcecd_mesen" \
-     "$HERE/t7_pcecd_mesen.cc" $(find Core Utilities SevenZip Lua -name '*.o') -pthread 2>/dev/null)
-fi
-
-# casos: nome cartão disco tipo quadros [teclas] (o mesmo roteiro de CASES no t7_pcecd.cpp)
-while read -r name card cue type frames keys; do
-  [ -n "$name" ] || continue
-  if [ ! -f "ref/$name.mesen.txt" ] || [ "$card" -nt "ref/$name.mesen.txt" ]; then
-    ref/t7_pcecd_mesen "$card" "$cue" "$frames" "$type" "${keys:-}" "ref/$name.mesen.raw" > "ref/$name.mesen.txt" 2>/dev/null
-  fi
-done <<EOF
-t1-cd cards/card1.pce disco/teste.cue 0 400
-t1-super cards/card1.pce disco/teste.cue 1 400
-t1-arcade cards/card1.pce disco/teste.cue 2 400
-t2 cards/card2.pce disco/teste.cue 2 700
-t3 cards/card3.pce disco/teste.cue 2 700
-t4 cards/card4.pce disco/teste.cue 2 200
-t4-super cards/card4.pce disco/teste.cue 1 200
-scsitest elmer/scsitest-card.pce elmer/scsitest.cue 2 9900 600:8,606:0,1200:8,1206:0,1800:8,1806:0,2400:8,2406:0,3000:8,3006:0,3600:8,3606:0,4200:8,4206:0,4800:8,4806:0,5400:8,5406:0,6000:8,6006:0,6600:8,6606:0,7200:8,7206:0,7800:8,7806:0,8400:8,8406:0,9000:8,9006:0,9600:8,9606:0
-okitest elmer/okitest-card.pce elmer/okitest.cue 2 2100 760:8,766:0,1160:8,1166:0,1560:8,1566:0,1960:8,1966:0
-EOF
-rm -f ref/t1-*.mesen.raw ref/t4*.mesen.raw ref/scsitest.mesen.raw ref/okitest.mesen.raw
+# respostas de referência: o gabarito (native/tests/gabarito/pcecd), em vez de compilar outros emuladores. Os
+# casos são os de CASES no t7_pcecd.cpp
+. "$HERE/gabarito.sh"
+gab_copia pcecd
+gab_roms pcecd cards/*.pce elmer/*.pce elmer/*.iso disco/teste.bin
 echo "testes do PC Engine CD prontos em $DEST"

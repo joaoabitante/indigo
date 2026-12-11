@@ -3,41 +3,20 @@
 #  - disco/: discos sintéticos (t9_cdmdec_disco.py): dados Mode 2 com licença, setores XA-ADPCM em quatro
 #    formatos, faixas de áudio com pregap; discos europeu, japonês e de música
 #  - roteiros/: os roteiros de comandos (t9_cdmdec_roteiros/*.txt)
-#  - ref/beetle: Beetle PSX (Mednafen, GPL) numa versão fixa, só mdec.c, cdc.c e o que eles incluem — usado só
-#    como régua, compilado aqui fora do repositório junto com t9_cdmdec_ref.c (nada dele entra no Índigo)
-#  - ref/mdec.bin: fluxos aleatórios do MDEC e a saída do Beetle; ref/cd/<roteiro>.log (+ .a<n> do som)
+#  - ref/: o gabarito (native/tests/gabarito/ps1cd, veja tools/gabarito.sh): o hash da saída de cada fluxo aleatório
+#    do MDEC (mdec.hash) e ref/cd/<roteiro>.log (+ .a<n> do som, .x<n> do XA): as respostas do Beetle PSX,
+#    gravadas pelo Índigo na 2.8.2. Não compila nem roda outros emuladores
 #  - ps1-tests/: os testes do MDEC e do CD-ROM do ps1-tests (JaCzekanski) numa versão fixa, com os resultados
 #    tirados de um console de verdade (psx.log e vram-*.png, estes convertidos para 15 bits em *.raw)
 # Depois: indigo-t9_cdmdec /root/indigo-env/roms/ps1cd
 set -euo pipefail
 DEST=${1:-/root/indigo-env/roms/ps1cd}
 HERE=$(cd "$(dirname "$0")" && pwd)
-BEETLE_COMMIT=53246dc2d00f3c00cc56baa1061902da7a6651e4
-CASES=${T9_MDEC_CASES:-2000}
 mkdir -p "$DEST/ref/bin" "$DEST/ref/cd" "$DEST/roteiros"
 cd "$DEST"
 
 [ -f disco/teste.bin ] || python3 -I "$HERE/t9_cdmdec_disco.py" disco
 cp "$HERE"/t9_cdmdec_roteiros/*.txt roteiros/
-
-B=ref/beetle
-if [ ! -f "$B/mednafen/psx/cdc.c" ]; then
-  rm -rf "$B"
-  git init -q "$B"
-  git -C "$B" remote add origin https://github.com/libretro/beetle-psx-libretro
-  git -C "$B" config core.sparseCheckout true
-  printf '/mednafen/psx/\n/mednafen/cdrom/\n/mednafen/*.h\n/libretro-common/include/\n/osd_message.h\n' > "$B/.git/info/sparse-checkout"
-  git -C "$B" fetch -q --depth 1 --filter=blob:none origin "$BEETLE_COMMIT" || git -C "$B" fetch -q --depth 1 --filter=blob:none origin HEAD
-  git -C "$B" -c advice.detachedHead=false checkout -q FETCH_HEAD
-fi
-
-if [ ! -x ref/bin/t9_cdmdec_ref ] || [ "$HERE/t9_cdmdec_ref.c" -nt ref/bin/t9_cdmdec_ref ] || [ "$HERE/t9_cdmdec_driver.h" -nt ref/bin/t9_cdmdec_ref ]; then
-  gcc -std=gnu99 -O2 -w -I"$B" -I"$B/mednafen" -I"$B/libretro-common/include" -I"$HERE" -o ref/bin/t9_cdmdec_ref \
-    "$HERE/t9_cdmdec_ref.c" "$B/mednafen/psx/cdc.c" "$B/mednafen/psx/mdec.c" "$B/mednafen/cdrom/CDUtility.c" -lm
-  rm -f ref/mdec.bin ref/cd/*
-fi
-
-[ -f ref/mdec.bin ] || ref/bin/t9_cdmdec_ref mdec ref/mdec.bin "$CASES" 20270311
 
 T=ps1-tests
 if [ ! -f "$T/mdec/frame/sunset.mdec" ]; then
@@ -84,12 +63,8 @@ open(sys.argv[2], 'wb').write(out)
 PY
 done
 
-for s in roteiros/*.txt; do
-  n=$(basename "$s" .txt)
-  if [ ! -f "ref/cd/$n.log" ] || [ "$s" -nt "ref/cd/$n.log" ]; then
-    d=$(sed -n 's/^# disco: //p' "$s")
-    rm -f "ref/cd/$n.log" ref/cd/"$n".log.a* ref/cd/"$n".log.x*
-    ref/bin/t9_cdmdec_ref cd disco "$d" "$s" "ref/cd/$n.log"
-  fi
-done
+# respostas de referência: o gabarito (native/tests/gabarito/ps1cd: hash dos fluxos do MDEC e os registros e o som
+# dos roteiros de CD), em vez de compilar outros emuladores
+. "$HERE/gabarito.sh"
+gab_copia ps1cd
 echo "testes do CD-ROM e do MDEC do PS1 prontos em $DEST"

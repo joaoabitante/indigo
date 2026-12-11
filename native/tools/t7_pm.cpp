@@ -4,7 +4,7 @@
 // Verificações:
 //   1. CPU contra os exemplos das páginas de instruções da documentação (pm-dev-docs: ADD/SUB/BCD/nibble/MUL/
 //      DIV/NEG/pilha/saltos) e contra a tabela de ciclos;
-//   2. CPU contra 300 mil vetores gerados com a CPU do emulador de referência PokeMini (cpu_vectors.bin):
+//   2. CPU contra 300 mil vetores: o gabarito (ref/pm.blocos) com as respostas da CPU do PokeMini:
 //      registradores, flags, ciclos e gravações na memória. Diferenças aceitas (contadas à parte): o carry do
 //      ADC/SBC com carry de entrada e o modo BCD, onde o PokeMini calcula em 8 bits e erra (o Índigo segue a
 //      documentação);
@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/core/core.h"
 #include "../src/pm/pm.h"
 
@@ -238,10 +239,63 @@ static void manualTests() {
   std::printf("CPU (exemplos da documentação): %d verificações, %d falhas\n", checks, fails - before);
 }
 
+// ------------------------------------------------------------------ gabarito dos vetores do PokeMini
+// Os mesmos 300 mil estados iniciais do antigo gerador do t7_pm.sh (cpugen.c, com a CPU do PokeMini): o Índigo
+// roda cada instrução e o estado final, os ciclos e as gravações vão para o gabarito em blocos de 1000
+// (ref/pm.blocos), gravado pelo Índigo na 2.8.2 (quando só diferia do PokeMini nos erros conhecidos dele no
+// carry do ADC/SBC e no BCD).
+static void vectorGabarito(const std::string& dir) {
+  gabarito::Blocos gb;
+  if (!gb.carrega(dir + "/ref/pm.blocos") && !gabarito::gravando()) { check(false, "falta o gabarito ref/pm.blocos (rode o t7_pm.sh)"); return; }
+  uint64_t st = 88172645463325252ull;
+  auto rnd = [&]() { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return uint32_t(st); };
+  TestBus bus;
+  Minx cpu;
+  cpu.bus = &bus;
+  const int N = 300000;
+  for (int k = 0; k < N; k++) {
+    const uint16_t BA = uint16_t(rnd()), HL = uint16_t(rnd());
+    const uint8_t I = uint8_t(rnd()), Nn = uint8_t(rnd());
+    const uint16_t X = uint16_t(rnd());
+    const uint8_t XI = uint8_t(rnd());
+    const uint16_t Y = uint16_t(rnd());
+    const uint8_t YI = uint8_t(rnd());
+    const uint16_t SP = uint16_t(rnd());
+    uint16_t PC = uint16_t(rnd());
+    const uint8_t V = uint8_t(rnd()), F = uint8_t(rnd()), E = uint8_t(rnd());
+    uint8_t U1 = V, U2 = V, SU = 0;
+    if ((rnd() & 7) == 0) { U1 = U2 = uint8_t(rnd()); SU = uint8_t(1 + (rnd() & 1)); }
+    if ((PC & 0x7FFF) > 0x7FF0) PC &= 0xF0FF;
+    uint8_t prog[8];
+    for (auto& b : prog) b = uint8_t(rnd());
+    const uint32_t r = rnd() % 10;
+    if (r < 3) prog[0] = 0xCE; else if (r < 5) prog[0] = 0xCF;
+    if (prog[0] == 0xCF && (rnd() & 3) == 0) prog[1] = uint8_t(0x79 + (rnd() % 0x37));
+    cpu.A = BA & 0xFF; cpu.B = BA >> 8; cpu.L = HL & 0xFF; cpu.H = HL >> 8; cpu.I = I; cpu.N = Nn;
+    cpu.X = X; cpu.XI = XI; cpu.Y = Y; cpu.YI = YI; cpu.SP = SP; cpu.PC = PC; cpu.V = V;
+    cpu.U1 = U1; cpu.U2 = U2; cpu.shiftU = SU; cpu.F = F; cpu.E = E; cpu.status = 0;
+    bus.writes.clear();
+    std::memcpy(bus.prog, prog, 8);
+    bus.progAddr = (PC & 0x8000) ? ((uint32_t(V) << 15) | (PC & 0x7FFF)) : PC;
+    const int c = cpu.step();
+    for (uint32_t v : {uint32_t(cpu.BA()), uint32_t(cpu.HL()), uint32_t(cpu.I), uint32_t(cpu.N), uint32_t(cpu.X),
+                       uint32_t(cpu.XI), uint32_t(cpu.Y), uint32_t(cpu.YI), uint32_t(cpu.SP), uint32_t(cpu.PC),
+                       uint32_t(cpu.V), uint32_t(cpu.U1), uint32_t(cpu.U2), uint32_t(cpu.shiftU), uint32_t(cpu.F),
+                       uint32_t(cpu.E), uint32_t(cpu.status), uint32_t(c), uint32_t(bus.writes.size())})
+      gb.soma(v);
+    for (const auto& w : bus.writes) { gb.soma(w.first); gb.soma(w.second); }
+    if ((k + 1) % 1000 == 0) gb.fecha();
+  }
+  if (gabarito::gravando()) { gabarito::grava("pm", "pm.blocos", gb.gravado); return; }
+  std::printf("CPU contra o gabarito (PokeMini): %d vetores em %zu blocos, %ld blocos diferentes (primeiro: %ld)\n", N, gb.n,
+              gb.ruins, gb.primeiro);
+  check(gb.ok(), "vetores da CPU contra o gabarito (PokeMini)");
+}
+
 // ------------------------------------------------------------------ vetores do PokeMini
 static void vectorTests(const std::string& path) {
   const std::vector<uint8_t> d = readAll(path);
-  if (d.empty()) { std::printf("cpu_vectors.bin ausente: vetores pulados\n"); return; }
+  if (d.empty()) { vectorGabarito(path.substr(0, path.find_last_of('/'))); return; }
   size_t p = 0;
   int n = 0, bad = 0, known = 0;
   TestBus bus;

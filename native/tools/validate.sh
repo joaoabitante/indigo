@@ -512,6 +512,12 @@ bloco_60() { gba_roms 4; }
 BLOCOS+=("60 gba")
 bloco_61() { gba_roms 5; }
 BLOCOS+=("61 gba")
+bloco_62() {  # conquistas
+  echo "== RetroAchievements: mapas de memória da onda 1, hash, login, conquistas e progresso (servidor falso, sem internet)"
+  if "$B/indigo-t_conquistas" "$HERE/../tests/roms" > "$TMP/ra"; then ok=$((ok + 1)); else bad=$((bad + 1)); grep -i "falh" "$TMP/ra" | head -5; fi
+  grep "RESULTADO" "$TMP/ra" | sed 's/^/  /'
+}
+BLOCOS+=("62 conquistas")
 
 # ---- quais blocos rodar
 # pastas de src/ (e testes tools/t7_*, t9_*) -> chaves dos blocos; a pasta que não está aqui roda tudo

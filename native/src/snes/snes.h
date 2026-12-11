@@ -201,6 +201,14 @@ public:
   std::vector<uint8_t> saveState();
   void loadState(const std::vector<uint8_t>& s);
   uint8_t peek(uint32_t addr);  // sem efeito colateral (testes)
+  // RetroAchievements (mapa do SNES no rcheevos): $00000-$1FFFF = WRAM (128 KB), $20000-$9FFFF = RAM do
+  // cartucho (SRAM, RAM do Super FX ou BW-RAM do SA-1), $A0000-$A07FF = I-RAM do SA-1. -1 fora do mapa.
+  int raByte(uint32_t a) const {
+    if (a < 0x20000) return wram[a];
+    if (a < 0xA0000) return a - 0x20000 < cart.sram.size() ? cart.sram[a - 0x20000] : 0;
+    if (a < 0xA0800) return sa1 ? sa1->iramPeek(a - 0xA0000) : 0;
+    return -1;
+  }
   void followHostClock() { if (spc7110) spc7110->followHostClock(); }
 
   uint8_t read(uint32_t addr) override;
@@ -288,6 +296,10 @@ public:
   std::vector<uint8_t> saveState() override { return m_->saveState(); }
   void loadState(const std::vector<uint8_t>& s) override { m_->loadState(s); }
   void followHostClock() override { m_->followHostClock(); }
+  int raConsole() const override { return 3; }  // RC_CONSOLE_SUPER_NINTENDO
+  uint32_t raRead(uint32_t a, uint8_t* b, uint32_t n) override {
+    return raCopy(a, b, n, [this](uint32_t x) { return m_->raByte(x); });
+  }
 
 private:
   std::unique_ptr<SNES> m_;

@@ -1,5 +1,5 @@
-/* Roteiro de comandos do controlador de CD-ROM do PS1, o mesmo para o Índigo (t9_cdmdec.cpp) e para a régua
- * (t9_cdmdec_ref.c, compilado fora do repositório com o cdc.c do Beetle PSX). Faz o papel do programa da CPU:
+/* Roteiro de comandos do controlador de CD-ROM do PS1, usado pelo t9_cdmdec.cpp (o gabarito ref/cd, as respostas do
+ * cdc.c do Beetle PSX, foi gravado com este mesmo roteiro). Faz o papel do programa da CPU:
  * escreve os comandos, consulta a interrupção a cada POLL ciclos, lê as respostas, lê o setor pelo DMA (canal 3)
  * nos INT1 e reconhece a interrupção. Cada interrupção vira uma linha no registro:
  *   t=<ciclo> INT<n> <bytes da resposta> [D <hash do setor> <8 primeiros bytes>]

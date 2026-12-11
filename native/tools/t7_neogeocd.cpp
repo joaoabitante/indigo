@@ -4,7 +4,7 @@
 //     núcleo não é criado; CD que não é do Neo Geo CD é recusado;
 //  2. quadros: cada CD de lista.txt (exemplos do ngdevkit convertidos para CD) roda com a BIOS de teste
 //     (t7_neogeocd_bios.s, que faz a partida pelo CD usando o hardware) e é comparado ponto a ponto com os quadros
-//     do NeoCD (ref/<nome>.ref, em RGB565, gravados pelo t7_neogeocd_ref.c);
+//     do NeoCD (o gabarito ref/<nome>.hash, gravado pelo Índigo; veja tools/gabarito.h);
 //  3. som: o volume (RMS) de cada trecho comparado com o do NeoCD (exemplos de som e o CD-DA da faixa 2);
 //  4. save state: salvar -> rodar -> carregar -> rodar dá a mesma tela e o mesmo som; salvar -> carregar ->
 //     salvar dá os mesmos bytes; estados truncados/danificados são recusados sem travar;
@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/cdrom/cdrom.h"
 #include "../src/neogeocd/neogeocd.h"
 
@@ -196,7 +197,32 @@ void testFrames(const std::string& dir) {
     if (!(ss >> it.name >> it.file >> it.frames >> it.step)) continue;
     ss >> it.keys >> it.minEqual;
     Ref ref;
-    if (!readRef(dir + "/ref/" + it.name + ".ref", ref)) { check(false, "referência de " + it.name); continue; }
+    if (!readRef(dir + "/ref/" + it.name + ".ref", ref)) {
+      // gabarito: ref/<nome>.hash, o hash de cada quadro amostrado (as respostas do NeoCD, gravadas pelo Índigo)
+      std::vector<uint64_t> h;
+      if (runCompare(dir, it, nullptr, h) < 0) continue;
+      if (gabarito::gravando()) {
+        std::string o;
+        char t[24];
+        for (uint64_t x : h) { std::snprintf(t, sizeof t, "%016llx\n", static_cast<unsigned long long>(x)); o += t; }
+        gabarito::grava("neogeocd", it.name + ".hash", o);
+        n++;
+        continue;
+      }
+      std::vector<uint64_t> g;
+      {
+        std::ifstream hf(dir + "/ref/" + it.name + ".hash");
+        for (std::string l; hf >> l;) g.push_back(std::stoull(l, nullptr, 16));
+      }
+      if (g.empty()) { check(false, "gabarito de " + it.name); continue; }
+      int iguais = 0;
+      for (size_t k = 0; k < g.size(); k++) iguais += k < h.size() && h[k] == g[k];
+      const int total = static_cast<int>(g.size());
+      std::printf("%-22s %d/%d quadros iguais ao gabarito (NeoCD)\n", it.name.c_str(), iguais, total);
+      check(iguais * 100 >= total * it.minEqual, it.name + ": quadros iguais ao gabarito (NeoCD)");
+      n++;
+      continue;
+    }
     std::vector<uint64_t> h;
     const int bad = runCompare(dir, it, &ref, h);
     const int total = static_cast<int>(ref.frames.size());
@@ -238,9 +264,29 @@ std::vector<float> readI16(const std::string& path) {
   return out;
 }
 
+void compareAudioVol(const std::string& name, const std::vector<float>& mine, const std::vector<double>& b, const char* refName);
 void compareAudio(const std::string& name, const std::vector<float>& mine, const std::vector<float>& ref, double refRate,
                   const char* refName) {
-  const std::vector<double> a = windowsRms(mine, 44100, 24), b = windowsRms(ref, refRate, 24);
+  compareAudioVol(name, mine, windowsRms(ref, refRate, 24), refName);
+}
+// gabarito do som: ref/<nome>.vol, o volume (RMS) de cada trecho de 0,25 s, gravado pelo Índigo na 2.8.2
+bool audioGabarito(const std::string& dir, const std::string& name, const std::vector<float>& mine, const char* refName) {
+  if (gabarito::gravando()) {
+    std::string o;
+    char t[24];
+    for (double v : windowsRms(mine, 44100, 24)) { std::snprintf(t, sizeof t, "%.6f\n", v); o += t; }
+    gabarito::grava("neogeocd", name + ".vol", o);
+    return true;
+  }
+  std::ifstream f(dir + "/ref/" + name + ".vol");
+  std::vector<double> b;
+  for (double v; f >> v;) b.push_back(v);
+  if (b.empty()) return false;
+  compareAudioVol(name, mine, b, refName);
+  return true;
+}
+void compareAudioVol(const std::string& name, const std::vector<float>& mine, const std::vector<double>& b, const char* refName) {
+  const std::vector<double> a = windowsRms(mine, 44100, 24);
   const size_t n = std::min(a.size(), b.size());
   int agree = 0, silent = 0;
   for (size_t k = 0; k < n; k++) {
@@ -267,10 +313,12 @@ void testAudio(const std::string& dir) {
     return mine;
   };
   const std::vector<float> cdda = run("cdda", 900), ref = readI16(dir + "/ref/cdda.aud");
-  compareAudio("cdda", cdda, ref, 44100, "NeoCD");
+  if (!ref.empty()) compareAudio("cdda", cdda, ref, 44100, "NeoCD");
+  else if (!audioGabarito(dir, "cdda", cdda, "gabarito (NeoCD)")) check(false, "cdda: falta o gabarito ref/cdda.vol");
   const std::vector<float> geo = readI16(dir + "/../neogeo/ref/som-teste.aud");
-  if (geo.empty()) { check(false, "som-teste: falta a referência do Geolith (rode o t7_neogeo.sh)"); return; }
-  compareAudio("som-teste", run("som-teste", 900), geo, 8000000.0 / 144.0, "Geolith (cartucho)");
+  const std::vector<float> som = run("som-teste", 900);
+  if (!geo.empty()) compareAudio("som-teste", som, geo, 8000000.0 / 144.0, "Geolith (cartucho)");
+  else if (!audioGabarito(dir, "som-teste", som, "gabarito (Geolith, cartucho)")) check(false, "som-teste: falta o gabarito ref/som-teste.vol");
 }
 
 // ------------------------------------------------------------------ 4. save state

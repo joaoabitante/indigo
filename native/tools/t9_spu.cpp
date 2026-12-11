@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/ps1/spu.h"
 
 using namespace indigo;
@@ -87,33 +88,38 @@ struct Ref {
   }
 };
 
-// Os dois SPUs lado a lado, recebendo o mesmo.
+// Os dois SPUs lado a lado, recebendo o mesmo. Sem a biblioteca da régua (o normal: o Índigo não compila outros
+// emuladores), r fica nulo e tudo o que seria comparado (amostras, registradores, IRQ, DMA e RAM) vai para o
+// gabarito em blocos (gb): as respostas do Mednafen, gravadas pelo Índigo na 2.8.2.
 struct Par {
   Spu& a;
-  Ref& r;
+  Ref* r;
+  gabarito::Blocos* gb = nullptr;
   int edges = 0;
   long amostras = 0, diferentes = 0, regsLidos = 0, regsDif = 0;
   long naoNulas = 0, irqsTotal = 0;  // para ver que o teste não passa em silêncio
   const char* nome = "";
   std::vector<int16_t> bufA = std::vector<int16_t>(8192 * 2), bufR = std::vector<int16_t>(8192 * 2);
 
-  Par(Spu& spu, Ref& ref) : a(spu), r(ref) { a.onIrq = [this] { edges++; }; }
+  Par(Spu& spu, Ref* ref, gabarito::Blocos* g = nullptr) : a(spu), r(ref), gb(g) { a.onIrq = [this] { edges++; }; }
 
   void reset() {
     a.reset();
-    r.power();
+    if (r) r->power();
     irqsTotal += edges;
     edges = 0;
   }
   void w(uint32_t addr, uint16_t v) {
     a.write(addr, v, 2);
-    r.write(addr, v);
+    if (r) r->write(addr, v);
   }
   uint16_t rd(uint32_t addr) {
-    const uint16_t x = uint16_t(a.read(addr, 2)), y = r.read(addr);
+    const uint16_t x = uint16_t(a.read(addr, 2));
     // SPUSTAT bits 7-10 (pedido de DMA e ocupado) não existem no Mednafen
     const uint16_t m = addr == 0x1AE ? 0xF87F : 0xFFFF;
     regsLidos++;
+    if (!r) { if (gb) gb->soma(x & m); return x; }
+    const uint16_t y = r->read(addr);
     if ((x & m) != (y & m)) {
       regsDif++;
       check(false, "%s: registrador 0x%03X lido 0x%04X, régua 0x%04X (amostra %ld)", nome, addr, x, y, amostras);
@@ -125,18 +131,28 @@ struct Par {
       if (addr != 0x1A8) rd(addr);
   }
   void comparaIrq() {
-    const bool ok = a.irqLine() == (r.irqLine() != 0) && edges == r.irqEdges();
+    if (!r) { if (gb) { gb->soma(a.irqLine() ? 1 : 0); gb->soma(uint32_t(edges)); } return; }
+    const bool ok = a.irqLine() == (r->irqLine() != 0) && edges == r->irqEdges();
     if (!ok)
-      check(false, "%s: IRQ linha %d/%d subidas %d/%d (amostra %ld)", nome, a.irqLine(), r.irqLine(), edges,
-            r.irqEdges(), amostras);
+      check(false, "%s: IRQ linha %d/%d subidas %d/%d (amostra %ld)", nome, a.irqLine(), r->irqLine(), edges,
+            r->irqEdges(), amostras);
   }
   void run(int64_t ciclos) {
     while (ciclos > 0) {
       const int c = int(ciclos > 768 * 4000 ? 768 * 4000 : ciclos);
       a.run(c);
-      r.run(c);
+      if (r) r->run(c);
       ciclos -= c;
-      const size_t na = a.take(bufA.data(), 8192), nr = r.take(bufR.data(), 8192);
+      const size_t na = a.take(bufA.data(), 8192);
+      if (!r) {
+        for (size_t i = 0; i < na; i++) {
+          if (bufA[i * 2] | bufA[i * 2 + 1]) naoNulas++;
+          if (gb) gb->soma(uint32_t(uint16_t(bufA[i * 2])) | uint32_t(uint16_t(bufA[i * 2 + 1])) << 16);
+        }
+        amostras += long(na);
+        continue;
+      }
+      const size_t nr = r->take(bufR.data(), 8192);
       if (na != nr) check(false, "%s: %zu amostras, régua %zu", nome, na, nr);
       const size_t n = na < nr ? na : nr;
       for (size_t i = 0; i < n; i++) {
@@ -154,23 +170,26 @@ struct Par {
   }
   void dmaW(uint32_t v) {
     a.dmaWrite(v);
-    r.dmaWrite(v);
+    if (r) r->dmaWrite(v);
   }
   void dmaR() {
-    const uint32_t x = a.dmaRead(), y = r.dmaRead();
+    const uint32_t x = a.dmaRead();
+    if (!r) { if (gb) gb->soma(x); return; }
+    const uint32_t y = r->dmaRead();
     check(x == y, "%s: DMA leu 0x%08X, régua 0x%08X", nome, x, y);
   }
   void cd(int16_t l, int16_t rr) {
     a.pushCdAudio(l, rr);
-    r.pushCd(l, rr);
+    if (r) r->pushCd(l, rr);
   }
   void comparaRam() {
+    if (!r) { if (gb) for (uint32_t i = 0; i < 0x40000; i++) gb->soma(a.ram()[i]); return; }
     long dif = 0;
     uint32_t primeiro = 0;
     for (uint32_t i = 0; i < 0x40000; i++)
-      if (a.ram()[i] != r.ram(i) && !dif++) primeiro = i;
+      if (a.ram()[i] != r->ram(i) && !dif++) primeiro = i;
     check(dif == 0, "%s: %ld meias palavras diferentes na RAM (primeira 0x%05X: 0x%04X, régua 0x%04X)", nome, dif,
-          primeiro, a.ram()[primeiro], r.ram(primeiro));
+          primeiro, a.ram()[primeiro], r->ram(primeiro));
   }
 };
 
@@ -749,13 +768,16 @@ int main(int argc, char** argv) {
     std::printf("== unidade (registradores, FIFO, tipos de transferência, DMA, CD)\n");
     unidade();
 
-    if (!temRef) {
-      check(false, "régua %s/libspuref.so não encontrada (rode tools/t9_spu.sh)", pasta.c_str());
+    gabarito::Blocos gab;
+    const bool temGab = temRef || gab.carrega(pasta + "/ref/spu.blocos") || gabarito::gravando();
+    if (!temGab) {
+      check(false, "falta o gabarito %s/ref/spu.blocos (rode tools/t9_spu.sh)", pasta.c_str());
     } else {
       auto spu = std::make_unique<Spu>();
       auto copia = std::make_unique<Spu>();
-      Par p(*spu, ref);
-      std::printf("== diferencial contra o Mednafen: cenários aleatórios\n");
+      gabarito::Blocos* gb = temRef ? nullptr : &gab;
+      Par p(*spu, temRef ? &ref : nullptr, gb);
+      std::printf("== diferencial contra o %s: cenários aleatórios\n", temRef ? "Mednafen" : "gabarito (Mednafen)");
       const int CENARIOS = 40;
       long amostras = 0, dif = 0, regs = 0, regsDif = 0, naoNulas = 0, irqs = 0;
       for (int c = 0; c < CENARIOS; c++) {
@@ -767,6 +789,7 @@ int main(int argc, char** argv) {
         const long f0 = g_fails;
         p.naoNulas = p.irqsTotal = 0;
         cenario(p, g, c < 4 ? 8.0 : 2.5, c == 1, copia.get());
+        if (gb) gb->fecha();
         naoNulas += p.naoNulas; irqs += p.irqsTotal + p.edges;
         amostras += p.amostras; dif += p.diferentes; regs += p.regsLidos; regsDif += p.regsDif;
         if (g_fails != f0) std::printf("  %s: %ld amostras, %ld diferentes\n", nome, p.amostras, p.diferentes);
@@ -778,9 +801,10 @@ int main(int argc, char** argv) {
       // save state no meio da música: as duas cópias seguem iguais
       {
         Rng g(77);
-        Par q(*spu, ref);
+        Par q(*spu, temRef ? &ref : nullptr, gb);
         q.nome = "save state";
         cenario(q, g, 1.0, false, nullptr);
+        if (gb) gb->fecha();
         StateIO s1;
         spu->save(s1);
         StateIO in(s1.data());
@@ -803,16 +827,23 @@ int main(int argc, char** argv) {
                     s1.data().size(), iguais);
       }
 
-      std::printf("== diferencial contra o Mednafen: registro de um jogo (ps1-tests spu/playback)\n");
+      std::printf("== diferencial contra o %s: registro de um jogo (ps1-tests spu/playback)\n", temRef ? "Mednafen" : "gabarito");
       const std::vector<uint8_t> dump = leDump(pasta + "/ps1-tests/spu/playback/spu-dump.h");
       if (dump.size() < 1000) {
         check(false, "ps1-tests/spu/playback/spu-dump.h não encontrado");
       } else {
         p.amostras = p.diferentes = p.regsLidos = p.regsDif = p.naoNulas = 0;
         tocaDump(p, dump);
+        if (gb) gb->fecha();
         std::printf("  playback: %ld amostras (%ld com som), %ld diferentes; %ld leituras de registradores, %ld "
                     "diferentes\n", p.amostras, p.naoNulas, p.diferentes, p.regsLidos, p.regsDif);
         check(p.naoNulas > p.amostras / 2, "playback quase sem som");
+      }
+      if (gb && gabarito::gravando()) gabarito::grava("ps1spu", "spu.blocos", gb->gravado);
+      else if (gb) {
+        std::printf("  gabarito (Mednafen): %zu blocos (40 cenários, save state e playback), %ld diferentes (primeiro: %ld)\n",
+                    gb->n, gb->ruins, gb->primeiro);
+        check(gb->ok(), "diferencial contra o gabarito (Mednafen): %ld blocos diferentes", gb->ruins);
       }
     }
   }

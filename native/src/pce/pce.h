@@ -78,6 +78,8 @@ public:
   uint32_t frameCount() const { return vdc[0].frames(); }
   const uint16_t* rawLine(int r) const { return lines_[r]; }  // linhas de 9 bits (testes)
   uint8_t rawDiv(int r) const { return lineDiv_[r]; }
+  // RetroAchievements (mapa do PC Engine no rcheevos): $0000-$1FFF = os 8 KB de RAM ($1F0000). -1 fora do mapa.
+  int raByte(uint32_t a) const { return a < 0x2000 ? (a < ram_.size() ? ram_[a] : 0) : -1; }
 
   // chamados pelo VDC
   void stall() override;
@@ -170,6 +172,10 @@ public:
   std::string note() const override { return m_->note(); }
   std::vector<uint8_t> saveState() override { return m_->saveState(); }
   void loadState(const std::vector<uint8_t>& s) override { m_->loadState(s); }
+  int raConsole() const override { return 8; }  // RC_CONSOLE_PC_ENGINE (o SuperGrafx também)
+  uint32_t raRead(uint32_t a, uint8_t* b, uint32_t n) override {
+    return raCopy(a, b, n, [this](uint32_t x) { return m_->raByte(x); });
+  }
 
 private:
   std::unique_ptr<Pce> m_;

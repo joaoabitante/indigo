@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/core/core.h"
 #include "../src/vectrex/m6809.h"
 #include "../src/vectrex/vectrex.h"
@@ -233,12 +234,35 @@ int litPixels(const Core& c, int x0 = 0, int y0 = 0, int x1 = -1, int y1 = -1) {
   return n;
 }
 
-// ------------------------------------------------------------------ (2b) régua do vecx
+// ------------------------------------------------------------------ (2b) vecx (gabarito)
 // a BIOS sem cartucho por 15 milhões de instruções (abertura, música, tela de escolha e o começo do Mine
 // Storm), com a E/S no início da instrução como o vecx; estado da CPU a cada 1000 instruções
+// gabarito (ref/vecx.blocos): as mesmas 15001 linhas de estado em blocos de 100 (FNV-1a do texto), as respostas do
+// vecx gravadas pelo Índigo na 2.8.2
+void vecxGabarito(const std::string& dir, const std::vector<uint8_t>& bios) {
+  if (bios.size() != 8192) { std::printf("pulei: sem a BIOS do Vectrex\n"); return; }
+  gabarito::Blocos gb;
+  if (!gb.carrega(dir + "/ref/vecx.blocos") && !gabarito::gravando()) { check(false, "falta o gabarito ref/vecx.blocos (rode t7_vectrex.sh)"); return; }
+  VectrexCore v(bios, nullptr);
+  v.accessAtStart = true;
+  long i = 0;
+  char buf[64];
+  for (long n = 0; n <= 15000; n++) {
+    for (; i < n * 1000; i++) v.stepInstr();
+    const M6809& c = v.cpu();
+    std::snprintf(buf, sizeof buf, "%04X %02X %02X %04X %04X %04X %04X %02X %02X", c.pc, c.a, c.b, c.x, c.y, c.u, c.s, c.dp, c.cc & 0xDF);
+    for (const char* q = buf; *q; q++) gb.soma(uint8_t(*q));
+    if ((n + 1) % 100 == 0 || n == 15000) gb.fecha();
+  }
+  if (gabarito::gravando()) { gabarito::grava("vectrex", "vecx.blocos", gb.gravado); return; }
+  std::printf("BIOS contra o gabarito (vecx): %zu blocos de 100 estados, %ld diferentes (primeiro: %ld)\n", gb.n, gb.ruins, gb.primeiro);
+  check(gb.ok(), "BIOS igual ao gabarito (vecx: CPU, timers da VIA, AY e comparador) por 15 milhões de instruções");
+}
+
 void vecxTest(const std::string& dir, const std::vector<uint8_t>& bios) {
   std::ifstream f(dir + "/vecx_trace.txt");
-  if (!f || bios.size() != 8192) { std::printf("pulei: vecx_trace.txt não existe (rode t7_vectrex.sh)\n"); return; }
+  if (!f) { vecxGabarito(dir, bios); return; }
+  if (bios.size() != 8192) { std::printf("pulei: sem a BIOS do Vectrex\n"); return; }
   VectrexCore v(bios, nullptr);
   v.accessAtStart = true;
   std::string line;

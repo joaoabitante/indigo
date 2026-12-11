@@ -3,14 +3,14 @@
 # o repositório:
 #  1. BIOS de teste (t7_neogeocd_bios.s, escrita para o Índigo): montada com o binutils do m68k-linux-gnu. Faz a
 #     partida pelo CD usando o hardware (comandos à unidade, LC8951, DMA, janela de upload) e traz as chamadas da
-#     BIOS que os programas do ngdevkit usam. A mesma BIOS vai para o Índigo e para a régua.
+#     BIOS que os programas do ngdevkit usam.
 #  2. CDs de teste: os exemplos do ngdevkit (os pacotes do t7_neogeo.sh, que precisa ter rodado antes) convertidos
 #     para CD pelo t7_neogeocd_disco.py (.PRG/.FIX/.SPR/.Z80/.PCM + IPL.TXT num ISO 9660, em .cue/.bin), e um CD
 #     com faixa de áudio (CD-DA).
-#  3. régua: NeoCD (neocd_libretro, LGPL-3, github.com/libretro/neocd_libretro), que emula o CD no nível do
-#     hardware e roda as BIOS originais, com um frontend mínimo (t7_neogeocd_ref.c) que grava os quadros em
-#     RGB565 (*.ref) e o som (*.aud). A lista fica em lista.txt.
-# Precisa de git, make, g++, binutils-m68k-linux-gnu e python3.
+#  3. o gabarito (native/tests/gabarito/neogeocd, veja tools/gabarito.sh): as respostas do NeoCD (hash de cada
+#     quadro amostrado e volume do som), gravadas pelo Índigo na 2.8.2. Não compila nem roda outros emuladores.
+#     A lista fica em lista.txt.
+# Precisa de binutils-m68k-linux-gnu e python3.
 set -e
 TOOLS=$(cd "$(dirname "$0")" && pwd)
 D=${1:-/root/indigo-env/roms/neogeocd}
@@ -31,15 +31,6 @@ open('bios/neocd.bin', 'wb').write(d + b'\xff' * (0x80000 - len(d)))
 FIM_PY
 cp bios/neocd.bin sistema/neocd/neocd.bin
 echo "BIOS de teste pronta"
-
-# ------------------------------------------------------------------ régua: NeoCD (libretro)
-# versão usada na validação (2026-10)
-[ -d neocd ] || { git clone -q https://github.com/libretro/neocd_libretro neocd && \
-  git -C neocd checkout -q b1e04c738cb48a1dae0574b8877f6a116d270ca1; }
-[ -f neocd/neocd_libretro.so ] || make -s -C neocd -j8 > neocd-make.log 2>&1
-mkdir -p ref
-gcc -O2 -I"$D/neocd/src/libretro" -I"$D/neocd/deps/libretro-common/include" "$TOOLS/t7_neogeocd_ref.c" -o ref/refneocd -ldl
-echo "régua pronta"
 
 # ------------------------------------------------------------------ CDs de teste
 # nome  pacote(do t7_neogeo)  nome no CD (até 8 letras)  quadros  passo  teclas  [mínimo de quadros idênticos em %]
@@ -76,14 +67,11 @@ while read -r nome pacote cdnome quadros passo teclas minimo; do
 done < lista-cd.txt
 echo "CDs prontos"
 
-# ------------------------------------------------------------------ quadros e som da régua
-while read -r nome disco quadros passo teclas _; do
-  [ -f "ref/$nome.ref" ] || ref/refneocd neocd/neocd_libretro.so "discos/$disco.cue" sistema "$quadros" "$passo" "ref/$nome.ref" "$teclas" > /dev/null 2>&1
-done < lista.txt
-# som: o CD-DA contra o NeoCD (o som-teste é comparado com o Geolith do t7_neogeo; ver t7_neogeocd.cpp)
-for nome in cdda; do
-  disco=$(grep "^$nome " lista.txt | cut -d' ' -f2)
-  teclas=$(grep "^$nome " lista.txt | cut -d' ' -f5)
-  [ -f "ref/$nome.aud" ] || AUDOUT="ref/$nome.aud" ref/refneocd neocd/neocd_libretro.so "discos/$disco.cue" sistema 900 900 /dev/null "$teclas" > /dev/null 2>&1
-done
+# ------------------------------------------------------------------ gabarito
+# as respostas do NeoCD (quadros) e do NeoCD/Geolith (som), gravadas pelo Índigo na 2.8.2, em vez de compilar
+# outros emuladores
+HERE=$TOOLS
+. "$TOOLS/gabarito.sh"
+gab_copia neogeocd
+gab_roms neogeocd bios/neocd.bin discos/*.bin
 echo "testes do Neo Geo CD prontos em $D"

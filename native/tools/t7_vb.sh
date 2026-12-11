@@ -3,11 +3,12 @@
 #  1. homebrews públicas (VBeat, VBeatJukebox, Doom para Virtual Boy, compilado da fonte);
 #  2. compilador v810-gcc (pasta linux/gcc do VUEngine Studio Tools) e as ROMs de teste próprias
 #     (cputeste.vb, vipteste.vb) e o resultado esperado do cputeste calculado no PC;
-#  3. régua: núcleo Mednafen (beetle-vb, libretro) com um frontend mínimo que grava os quadros dos dois
-#     olhos (*.ref), comparados ponto a ponto pelo indigo-t7_vb.
-# Precisa de git, make, gcc e g++. Leva alguns minutos (o Doom e o beetle-vb são compilados).
+#  3. o gabarito (native/tests/gabarito/vb, veja tools/gabarito.sh): as respostas do Mednafen (hash de cada
+#     quadro amostrado dos dois olhos), gravadas pelo Índigo na 2.8.2. Não compila nem roda outros emuladores.
+# Precisa de git, make, gcc e g++. Leva alguns minutos (o Doom é compilado).
 set -e
 D=${1:-/root/indigo-env/roms/vb}
+HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$D"
 cd "$D"
 
@@ -21,7 +22,6 @@ pega() {  # pega <pasta> <url> <commit>
 pega VBeatJukebox https://github.com/enthusi/VBeatJukebox e1ce97a85ff84aa01f7d2379b6241274cf84c8d8
 pega vbeat https://github.com/enthusi/VBeat 4dd77da7abf526c4728bec3af20e9d21d4b76ea7
 pega doom https://github.com/BrutalTurok/Doom-virtual-boy 878ff51d2404d8eb240e78d8f6b547484d160fb6
-pega beetle-vb https://github.com/libretro/beetle-vb-libretro d5ae54c8e23b573a3b34e888b2d48a588027e92c
 if [ ! -x vutools/linux/gcc/bin/v810-gcc ]; then
   rm -rf vutools
   git init -q vutools
@@ -299,85 +299,6 @@ int main(void) {
   return 0;
 }
 FIM_DO_ARQUIVO
-cat > refvb.c <<'FIM_DO_ARQUIVO'
-// Frontend mínimo de libretro: roda a ROM no núcleo de referência e grava o canal vermelho dos dois olhos
-// (lado a lado, 768x224) a cada "passo" quadros. uso: refvb nucleo.so rom.vb quadros passo saida.bin
-#include <dlfcn.h>
-#include <stdarg.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "libretro.h"
-
-static const void* g_fb; static unsigned g_w, g_h; static size_t g_pitch;
-static unsigned g_frame;
-
-static void logf_(enum retro_log_level l, const char* fmt, ...) { (void)l; (void)fmt; }
-static bool env(unsigned cmd, void* data) {
-  switch (cmd) {
-    case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: return *(enum retro_pixel_format*)data == RETRO_PIXEL_FORMAT_XRGB8888;
-    case RETRO_ENVIRONMENT_GET_VARIABLE: {
-      struct retro_variable* v = data;
-      if (!strcmp(v->key, "vb_3dmode")) { v->value = "side-by-side"; return true; }
-      if (!strcmp(v->key, "vb_cpu_emulation")) { v->value = "accurate"; return true; }
-      if (!strcmp(v->key, "vb_color_mode")) { v->value = "black & red"; return true; }
-      v->value = NULL; return false;
-    }
-    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
-      *(const char**)data = "."; return true;
-    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((struct retro_log_callback*)data)->log = logf_; return true;
-    default: return false;
-  }
-}
-static void video(const void* d, unsigned w, unsigned h, size_t pitch) { if (d) { g_fb = d; g_w = w; g_h = h; g_pitch = pitch; } }
-static void audio(int16_t l, int16_t r) { (void)l; (void)r; }
-static size_t audioBatch(const int16_t* d, size_t n) { (void)d; return n; }
-static void poll(void) {}
-// mesmo roteiro de teclas do teste do Índigo: A, depois START, alternando a cada segundo
-static int16_t input(unsigned port, unsigned dev, unsigned idx, unsigned id) {
-  (void)dev; (void)idx;
-  if (port) return 0;
-  const unsigned phase = (g_frame / 50) % 4;
-  if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (phase == 1 ? 1 << RETRO_DEVICE_ID_JOYPAD_A : 0) | (phase == 3 ? 1 << RETRO_DEVICE_ID_JOYPAD_START : 0);
-  if (id == RETRO_DEVICE_ID_JOYPAD_A) return phase == 1;
-  if (id == RETRO_DEVICE_ID_JOYPAD_START) return phase == 3;
-  return 0;
-}
-
-int main(int argc, char** argv) {
-  if (argc < 6) return 2;
-  void* h = dlopen(argv[1], RTLD_NOW);
-  if (!h) { fprintf(stderr, "%s\n", dlerror()); return 1; }
-#define SYM(n) typeof(&n) p_##n = (typeof(&n))dlsym(h, #n)
-  SYM(retro_set_environment); SYM(retro_set_video_refresh); SYM(retro_set_audio_sample); SYM(retro_set_audio_sample_batch);
-  SYM(retro_set_input_poll); SYM(retro_set_input_state); SYM(retro_init); SYM(retro_load_game); SYM(retro_run);
-  p_retro_set_environment(env); p_retro_init();
-  p_retro_set_video_refresh(video); p_retro_set_audio_sample(audio); p_retro_set_audio_sample_batch(audioBatch);
-  p_retro_set_input_poll(poll); p_retro_set_input_state(input);
-  FILE* f = fopen(argv[2], "rb"); if (!f) return 1;
-  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  void* rom = malloc(n); if (fread(rom, 1, n, f) != (size_t)n) return 1; fclose(f);
-  struct retro_game_info gi = {argv[2], rom, (size_t)n, NULL};
-  if (!p_retro_load_game(&gi)) { fprintf(stderr, "load falhou\n"); return 1; }
-  const int frames = atoi(argv[3]), step = atoi(argv[4]);
-  FILE* out = fopen(argv[5], "wb");
-  for (g_frame = 0; g_frame < (unsigned)frames; g_frame++) {
-    p_retro_run();
-    if ((g_frame + 1) % step == 0) {
-      for (unsigned y = 0; y < 224; y++)
-        for (unsigned x = 0; x < 768; x++) {
-          uint8_t v = 0;
-          if (g_fb && x < g_w && y < g_h) v = (uint8_t)(((const uint32_t*)((const uint8_t*)g_fb + y * g_pitch))[x] >> 16);
-          fputc(v, out);
-        }
-    }
-  }
-  fclose(out);
-  return 0;
-}
-FIM_DO_ARQUIVO
 "$TC/v810-as" -o crt0.o crt0.s
 for p in cputeste vipteste; do
   "$TC/v810-gcc" -O2 -mv810 -std=gnu99 -ffreestanding -c $p.c -o $p.o
@@ -386,15 +307,11 @@ for p in cputeste vipteste; do
 done
 gcc -O2 -ffp-contract=off -DHOST='"../cputeste.esperado"' cputeste.c -o cputeste_pc -lm
 ./cputeste_pc
-gcc -O2 -I../beetle-vb/libretro-common/include refvb.c -o refvb -ldl
 cd ..
 
-make -s -C beetle-vb -j8 > beetle-vb/compilacao.log 2>&1
-R=beetle-vb/mednafen_vb_libretro.so
-# quadros e intervalo de cada comparação (o indigo-t7_vb usa a mesma tabela)
-teste/refvb $R VBeatJukebox/vbeatjukebox.vb 3000 25 vbeatjukebox.ref
-teste/refvb $R vbeat/VBeat16k_PriorArt.vb 3000 25 priorart.ref
-teste/refvb $R doom/doom_vb.vb 3000 25 doom.ref
-teste/refvb $R cputeste.vb 50 10 cputeste.ref
-teste/refvb $R vipteste.vb 600 3 vipteste.ref
+# respostas de referência: o gabarito (native/tests/gabarito/vb: hash de cada quadro amostrado dos dois olhos),
+# em vez de compilar outros emuladores. Os casos são os de REFS no t7_vb.cpp
+. "$HERE/gabarito.sh"
+cp -r "$GAB_DIR/vb/." . 2>/dev/null || true
+gab_roms vb VBeatJukebox/vbeatjukebox.vb vbeat/VBeat16k_PriorArt.vb doom/doom_vb.vb cputeste.vb vipteste.vb
 echo "testes do Virtual Boy prontos em $D"

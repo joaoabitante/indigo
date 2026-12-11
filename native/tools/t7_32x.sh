@@ -1,12 +1,12 @@
 #!/bin/bash
 # Prepara os testes do núcleo 32X em /root/indigo-env/roms/32x (ou na pasta dada):
 #  1. compilador do SH-2 (gcc 13.2 para sh-elf, t7_32x_tc.sh) e do 68000 (gcc do m68k-linux-gnu do Ubuntu);
-#  2. régua: PicoDrive (núcleo libretro, licença não comercial: só como régua, compilado aqui, fora do repositório)
-#     com o frontend t7_32x_refpico.c (quadros em RGB565) e o interpretador SH-2 dele (derivado do MAME) com o
-#     t7_32x_ref.c, que gera os resultados dos casos aleatórios de instrução (sh2ref.bin, t7_32x_gen.h);
+#  2. o gabarito (native/tests/gabarito/32x, veja tools/gabarito.sh): as respostas do PicoDrive (casos aleatórios
+#     de instrução do SH-2, t7_32x_gen.h; quadros; som), gravadas pelo Índigo na 2.8.2. Não compila nem roda
+#     outros emuladores;
 #  3. homebrews livres do 32X compilados aqui: os exemplos 32x-skeleton e 32x-old-skel do Marsdev (MIT, código
 #     do Chilly Willy) e os programas de teste do Índigo (native/tests/32x, montados por cima do 32x-skeleton);
-#     os quadros do PicoDrive vão para ref/<nome>.ref e o som para ref/<nome>.aud.
+#     a lista de ROMs/quadros/teclas fica em lista.txt.
 # Precisa de git, make, gcc, gcc-m68k-linux-gnu, gcc-sh4-linux-gnu (binutils do SH) e libgmp/mpfr/mpc-dev.
 # Leva uns 25 minutos (quase tudo é o gcc do SH-2).
 set -e
@@ -24,17 +24,7 @@ bash "$HERE/t7_32x_tc.sh" "$D/tc"
 mkdir -p src
 [ -d src/marsdev ] || { git clone -q --filter=blob:none https://github.com/andwn/marsdev src/marsdev && \
   git -C src/marsdev checkout -q 3318d3f39823154b24ce48bfa5d8fe6e3f6cde3f; }
-if [ ! -f picodrive/picodrive_libretro.so ]; then
-  [ -d picodrive ] || git clone -q https://github.com/libretro/picodrive picodrive
-  git -C picodrive checkout -q 1890c2932234c9d30f4cd3851d02228baae8f09e
-  git -C picodrive submodule update -q --init --depth 1 pico/sound/emu2413 pico/cd/libchdr platform/common/dr_libs platform/libpicofe
-  make -s -C picodrive -f Makefile.libretro -j"$(nproc)" > picodrive-make.log 2>&1
-fi
-
 mkdir -p ref hb
-gcc -O2 -w -Ipicodrive -Ipicodrive/pico -I"$HERE" "$HERE/t7_32x_ref.c" -o ref/sh2ref
-gcc -O2 -Ipicodrive/platform/libretro/libretro-common/include "$HERE/t7_32x_refpico.c" -o ref/refpico -ldl
-[ -f sh2ref.bin ] || ref/sh2ref 0 200000 sh2ref.bin
 
 # homebrews
 EX=src/marsdev/examples
@@ -64,9 +54,9 @@ teste5 hb/teste5.32x 600 10 0
 teste6 hb/teste6.32x 300 10 0
 teste7 hb/teste7.32x 600 10 0
 FIM_DA_LISTA
-while read -r nome rom quadros passo teclas resto; do
-  [ -f "ref/$nome.ref" ] || ref/refpico picodrive/picodrive_libretro.so "$rom" "$quadros" "$passo" "ref/$nome.ref" "$teclas" 2> /dev/null
-done < lista.txt
-# som: envelope do PWM comparado com o do PicoDrive
-[ -f ref/teste5.aud ] || AUDOUT=ref/teste5.aud ref/refpico picodrive/picodrive_libretro.so hb/teste5.32x 600 600 /dev/null 0 2> /dev/null
+# respostas de referência: o gabarito (native/tests/gabarito/32x: casos do SH-2, hash dos quadros e envelope do
+# PWM), em vez de compilar outros emuladores
+. "$HERE/gabarito.sh"
+gab_copia 32x
+gab_roms 32x hb/*.32x
 echo "testes do 32X prontos em $D"

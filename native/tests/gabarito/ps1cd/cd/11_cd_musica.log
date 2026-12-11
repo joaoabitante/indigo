@@ -1,0 +1,12 @@
+t=50432 INT3 12
+t=100864 INT3 02 01 01
+t=151296 INT3 02 00 02
+t=201728 INT3 02 00 08
+t=252160 INT3 02
+MARK play
+t=302592 INT3 02
+MARK ~ posição no meio do Play (o Beetle lê o 2º setor depois da busca um setor mais tarde)
+t=30353152 INT3 01 01 00 00 61 00 02 61
+MARK pausa
+t=30403584 INT3 82
+t=32572416 INT2 02

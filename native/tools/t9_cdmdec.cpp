@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
+#include "../src/core/zip.h"
 #include "cdrom/cdrom.h"
 #include "core/state.h"
 #include "ps1/cdrom.h"
@@ -50,6 +52,15 @@ static std::vector<uint8_t> slurp(const std::string& p) {
   std::fseek(f, 0, SEEK_SET);
   if (!d.empty() && std::fread(d.data(), 1, d.size(), f) != d.size()) d.clear();
   std::fclose(f);
+  return d;
+}
+
+// o arquivo, ou o <arquivo>.z (DEFLATE cru, como o gabarito guarda o som)
+static std::vector<uint8_t> slurpZ(const std::string& p) {
+  std::vector<uint8_t> d = slurp(p);
+  if (!d.empty()) return d;
+  const std::vector<uint8_t> z = slurp(p + ".z");
+  if (z.empty() || !indigo::zip::inflate(z.data(), z.size(), d)) d.clear();
   return d;
 }
 
@@ -86,11 +97,116 @@ static std::vector<uint32_t> runMdec(ps1::Mdec& m, const uint32_t* in, size_t n)
   return out;
 }
 
+// gerador dos fluxos aleatórios do MDEC (o mesmo do antigo t9_cdmdec_ref.c, que rodava o MDEC do Beetle): tabelas
+// aleatórias ou a padrão, de 1 a 6 macroblocos, os quatro formatos
+namespace geraMdec {
+uint32_t g_rng;
+uint32_t rnd() {
+  g_rng ^= g_rng << 13;
+  g_rng ^= g_rng >> 17;
+  g_rng ^= g_rng << 5;
+  return g_rng;
+}
+const uint16_t STD_SCALE[64] = {
+    0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x5A82, 0x7D8A, 0x6A6D, 0x471C, 0x18F8, 0xE707,
+    0xB8E3, 0x9592, 0x8275, 0x7641, 0x30FB, 0xCF04, 0x89BE, 0x89BE, 0xCF04, 0x30FB, 0x7641, 0x6A6D, 0xE707,
+    0x8275, 0xB8E3, 0x471C, 0x7D8A, 0x18F8, 0x9592, 0x5A82, 0xA57D, 0xA57D, 0x5A82, 0x5A82, 0xA57D, 0xA57D,
+    0x5A82, 0x471C, 0x8275, 0x18F8, 0x6A6D, 0x9592, 0xE707, 0x7D8A, 0xB8E3, 0x30FB, 0x89BE, 0x7641, 0xCF04,
+    0xCF04, 0x7641, 0x89BE, 0x30FB, 0x18F8, 0xB8E3, 0x6A6D, 0x8275, 0x7D8A, 0x9592, 0x471C, 0xE707};
+uint16_t nofe(uint16_t h) { return h == 0xFE00 ? 0xFE01 : h; }
+void bloco(std::vector<uint16_t>& h) {
+  int idx = 1;
+  const uint32_t qs = (rnd() & 1) ? 1 + rnd() % 16 : rnd() % 64;
+  if (rnd() % 8 == 0) h.push_back(0xFE00);
+  h.push_back(nofe(uint16_t(qs << 10 | (rnd() & 0x3FF))));
+  while (idx < 64) {
+    if (rnd() % 6 == 0) { h.push_back(0xFE00); return; }
+    uint32_t run = (rnd() % 3 == 0) ? rnd() % uint32_t(64 - idx) : rnd() % 3;
+    if (int(run) + idx > 63) run = uint32_t(63 - idx);
+    const uint32_t lvl = (rnd() & 3) ? (rnd() % 64) - 32 : rnd();
+    h.push_back(nofe(uint16_t(run << 10 | (lvl & 0x3FF))));
+    idx += int(run) + 1;
+  }
+}
+std::vector<std::vector<uint32_t>> casos(int n, uint32_t seed) {
+  g_rng = seed ? seed : 1;
+  std::vector<std::vector<uint32_t>> out;
+  for (int c = 0; c < n; c++) {
+    std::vector<uint32_t> in;
+    std::vector<uint16_t> h;
+    const int depth = c % 4;
+    const int nmb = 1 + int(rnd() % 6);
+    in.push_back(0x40000001);
+    uint8_t q[128];
+    for (int i = 0; i < 128; i++) {
+      const bool zero = rnd() % 16 == 0;
+      if (zero) { q[i] = 0; continue; }
+      const bool pequeno = rnd() & 1;
+      q[i] = uint8_t(pequeno ? 1 + rnd() % 32 : 1 + rnd() % 255);
+    }
+    for (int i = 0; i < 32; i++) in.push_back(q[i * 4] | q[i * 4 + 1] << 8 | q[i * 4 + 2] << 16 | uint32_t(q[i * 4 + 3]) << 24);
+    in.push_back(0x60000000);
+    for (int i = 0; i < 32; i++) {
+      uint16_t a, b;
+      if (c % 3) { a = STD_SCALE[i * 2]; b = STD_SCALE[i * 2 + 1]; }
+      else { a = uint16_t(rnd()); b = uint16_t(rnd()); }
+      in.push_back(a | uint32_t(b) << 16);
+    }
+    for (int mb = 0; mb < nmb; mb++)
+      for (int k = 0; k < ((depth & 2) ? 6 : 4); k++) bloco(h);
+    if (h.size() & 1) h.push_back(0xFE00);
+    if (rnd() & 1)
+      while ((h.size() / 2) % 32) { h.push_back(0xFE00); h.push_back(0xFE00); }
+    const uint32_t b26 = rnd() & 1, b25 = rnd() & 1;
+    in.push_back((1u << 29) | uint32_t(depth) << 27 | b26 << 26 | b25 << 25 | uint32_t(h.size() / 2));
+    for (size_t i = 0; i < h.size(); i += 2) in.push_back(h[i] | uint32_t(h[i + 1]) << 16);
+    out.push_back(std::move(in));
+  }
+  return out;
+}
+}  // namespace geraMdec
+
+// gabarito do MDEC (ref/mdec.hash): uma linha "caso hash" (FNV-1a das palavras na RAM depois do DMA1) para cada
+// um dos 2000 fluxos do gerador acima: as respostas do Beetle, gravadas pelo Índigo na 2.8.2
+static void testMdecGabarito(const std::string& dir) {
+  std::printf("== MDEC x gabarito (Beetle PSX): fluxos aleatórios, 4 formatos, tabelas aleatórias\n");
+  std::vector<std::string> esperado;
+  {
+    std::ifstream f(dir + "/ref/mdec.hash");
+    for (std::string l; std::getline(f, l);) if (!l.empty()) esperado.push_back(l);
+  }
+  const bool gravar = gabarito::gravando();
+  if (esperado.empty() && !gravar) { check(false, "ref/mdec.hash ausente"); return; }
+  const auto cs = geraMdec::casos(2000, 20270311);
+  std::string gravado;
+  int iguais = 0, perFmt[4] = {}, okFmt[4] = {};
+  for (size_t c = 0; c < cs.size(); c++) {
+    const auto& in = cs[c];
+    const int fmt = in.size() > 66 ? int((in[66] >> 27) & 3) : 0;
+    ps1::Mdec md;
+    md.write(4, 0x60000000, 4);
+    const auto out = runMdec(md, in.data(), in.size());
+    uint32_t h = 2166136261u;
+    for (uint32_t w : out) for (int b = 0; b < 4; b++) { h ^= (w >> (8 * b)) & 255; h *= 16777619u; }
+    char l[48];
+    std::snprintf(l, sizeof l, "%zu %zu %08x", c, out.size(), h);
+    perFmt[fmt]++;
+    if (gravar) { gravado += std::string(l) + "\n"; continue; }
+    const bool ok = c < esperado.size() && esperado[c] == l;
+    if (ok) { iguais++; okFmt[fmt]++; }
+    else if (g_bad < 20) std::printf("  caso %zu (formato %d): \"%s\", gabarito \"%s\"\n", c, fmt, l, c < esperado.size() ? esperado[c].c_str() : "-");
+    check(ok, "MDEC caso " + std::to_string(c));
+  }
+  if (gravar) { gabarito::grava("ps1cd", "mdec.hash", gravado); return; }
+  std::printf("  casos iguais: %d de %zu; por formato 4/8/24/15 bits: %d/%d %d/%d %d/%d %d/%d\n", iguais, cs.size(),
+              okFmt[0], perFmt[0], okFmt[1], perFmt[1], okFmt[2], perFmt[2], okFmt[3], perFmt[3]);
+}
+
 static void testMdec(const std::string& dir) {
   std::printf("== MDEC x Beetle PSX: fluxos aleatórios, 4 formatos, tabelas aleatórias\n");
   auto d = slurp(dir + "/ref/mdec.bin");
   if (d.empty()) {
-    check(false, "ref/mdec.bin ausente");
+    testMdecGabarito(dir);
     return;
   }
   size_t p = 0;
@@ -518,9 +634,17 @@ static void runScript(const std::string& dir, const std::string& name, int* evOu
       return;
     }
     p->capture = false;
+    if (gabarito::gravando()) {  // grava o som do Índigo no formato do ref/cd (XA: só com o arredondamento do Beetle)
+      const std::string base = p->refLog.substr(p->refLog.find_last_of('/') + 1);
+      const auto& v = p->beetleRound ? p->xa : p->audio;
+      if (!v.empty())
+        gabarito::grava("ps1cd/cd", base + (p->beetleRound ? ".x" : ".a") + std::to_string(idx),
+                        std::string(reinterpret_cast<const char*>(v.data()), v.size() * 2));
+      return;
+    }
     char buf[200];
     // XA decodificado (antes do reamostrador): tem de bater quase exatamente
-    auto xr = slurp(p->refLog + ".x" + std::to_string(idx));
+    auto xr = slurpZ(p->refLog + ".x" + std::to_string(idx));
     if (!xr.empty()) {
       std::vector<int16_t> xref(xr.size() / 2);
       std::memcpy(xref.data(), xr.data(), xref.size() * 2);
@@ -543,7 +667,7 @@ static void runScript(const std::string& dir, const std::string& name, int* evOu
       // pelo filtro (ganho alto nas frequências baixas) e fica perto de 37 dB
       if (n < xref.size() * 9 / 10 || (p->beetleRound ? maxd != 0 : snr < 30)) p->audioFail = true;
     }
-    auto raw = slurp(p->refLog + ".a" + std::to_string(idx));
+    auto raw = slurpZ(p->refLog + ".a" + std::to_string(idx));
     std::vector<int16_t> ref(raw.size() / 2);
     if (!raw.empty()) std::memcpy(ref.data(), raw.data(), ref.size() * 2);
     // trecho mudo dos dois lados: iguais se ambos forem silêncio
@@ -577,13 +701,17 @@ static void runScript(const std::string& dir, const std::string& name, int* evOu
   t9_script(&d, script.c_str());
   std::fclose(d.log);
   auto mine = slurp(outPath), ref = slurp(P.refLog);
+  if (gabarito::gravando()) {
+    gabarito::grava("ps1cd/cd", name + ".log", std::string(mine.begin(), mine.end()));
+    return;
+  }
   *err = compareLogs(std::string(mine.begin(), mine.end()), std::string(ref.begin(), ref.end()), evOut);
   for (const auto& r : P.audioReport) std::printf("    %s\n", r.c_str());
   if (err->empty() && P.audioFail) *err = "som diferente";
 }
 
 static void testCdScripts(const std::string& dir) {
-  std::printf("== CD-ROM x Beetle PSX: roteiros de comandos nos discos sintéticos\n");
+  std::printf("== CD-ROM x gabarito (Beetle PSX): roteiros de comandos nos discos sintéticos\n");
   static const char* NAMES[] = {"01_basico", "02_leitura",  "03_leitura2340", "04_busca",   "05_cdda",
                                 "06_report", "07_autopause", "08_xa",         "09_motor", "10_regioes",
                                 "11_cd_musica"};
@@ -901,6 +1029,15 @@ static void testStates(const std::string& dir) {
   }
   {  // MDEC no meio de um macrobloco
     auto d = slurp(dir + "/ref/mdec.bin");
+    if (d.size() <= 8) {  // sem o mdec.bin antigo: os 3 primeiros casos do gerador, no mesmo formato
+      d.clear();
+      for (const auto& in : geraMdec::casos(3, 20270311)) {
+        const uint32_t n = uint32_t(in.size()), zero = 0;
+        d.insert(d.end(), reinterpret_cast<const uint8_t*>(&n), reinterpret_cast<const uint8_t*>(&n) + 4);
+        d.insert(d.end(), reinterpret_cast<const uint8_t*>(in.data()), reinterpret_cast<const uint8_t*>(in.data()) + n * 4);
+        d.insert(d.end(), reinterpret_cast<const uint8_t*>(&zero), reinterpret_cast<const uint8_t*>(&zero) + 4);
+      }
+    }
     if (d.size() > 8) {
       uint32_t n;
       size_t p = 0;

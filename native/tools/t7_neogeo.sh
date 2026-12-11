@@ -5,8 +5,9 @@
 #     gcc do m68k-linux-gnu (com a newlib do Ubuntu compilada para o 68000) e o SDCC (Z80), mais a nullbios, a
 #     BIOS livre do ngdevkit (vira um neogeo.zip com sp-s2.sp1, sfix.sfix, sm1.sm1 e 000-lo.lo). Cada exemplo é
 #     empacotado de dois jeitos: .zip no formato do MAME (arquivos .p1/.s1/.m1/.v1/.c1/.c2) e .neo.
-#  2. régua: Geolith (núcleo libretro, BSD-3, github.com/libretro/geolith-libretro) com um frontend mínimo que
-#     grava os quadros (*.ref); o indigo-t7_neogeo compara ponto a ponto. A lista fica em lista.txt.
+#  2. o gabarito (native/tests/gabarito/neogeo, veja tools/gabarito.sh): as respostas do Geolith (hash de cada
+#     quadro amostrado e volume do som), gravadas pelo Índigo na 2.8.2. Não compila nem roda outros emuladores.
+#     A lista fica em lista.txt.
 # Precisa de git, make, gcc, gcc-m68k-linux-gnu, sdcc, python3 com PIL e apt-get (para baixar a newlib-source).
 set -e
 TOOLS=$(cd "$(dirname "$0")" && pwd)
@@ -20,8 +21,6 @@ cd "$D"
   git -C ngdevkit checkout -q 5106cbd1414a86ba02810ee93ac977be3360de4f; }
 [ -d ngdevkit-examples ] || { git clone -q https://github.com/dciabrin/ngdevkit-examples ngdevkit-examples && \
   git -C ngdevkit-examples checkout -q 4e7900b79b1555f9f1737549a49c26fbdb1aa589; }
-[ -d geolith ] || { git clone -q https://github.com/libretro/geolith-libretro geolith && \
-  git -C geolith checkout -q 2dc88e3fa72ff404213a65d6eb5bb33baa687f73; }
 # só um arquivo/pasta de um repositório grande, numa versão fixa
 sparse() {  # pasta url commit caminho
   [ -d "$1/.git" ] || { git init -q "$1" && git -C "$1" remote add origin "$2"; }
@@ -183,12 +182,6 @@ with zipfile.ZipFile('pacotes/somteste.zip', 'w') as z:
 FIM_PY
 python3 "$TOOLS/t7_neogeo_neo.py" pacotes/somteste.zip pacotes/somteste.neo somteste
 
-# ------------------------------------------------------------------ régua: Geolith (libretro)
-[ -f geolith/libretro/geolith_libretro.so ] || make -s -C geolith/libretro -j8 > geolith-make.log 2>&1
-mkdir -p ref
-gcc -O2 -I"$D/geolith/libretro" "$TOOLS/t7_neogeo_ref.c" -o ref/refneo -ldl
-echo "régua pronta"
-
 # nome  pacote(sem extensão)  quadros  passo  teclas (máscara Key do Índigo, apertada em períodos alternados de
 # 30 quadros: A=1 B=2 SELECT=4 START=8 RIGHT=16 LEFT=32 UP=64 DOWN=128 X=1024 Y=2048; B do Índigo = A do Neo Geo)
 #   [mínimo de quadros idênticos em %: o 02-sprite reescreve o texto da camada fixa enquanto a tela é desenhada, e o
@@ -214,9 +207,6 @@ sound-music 16_sound_music 900 30 0
 memory-card 18_memory_card 600 20 2
 template ngdevkit 300 20 0
 FIM_DA_LISTA
-while read -r nome pacote quadros passo teclas _; do
-  [ -f "ref/$nome.ref" ] || ref/refneo geolith/libretro/geolith_libretro.so "pacotes/$pacote.neo" bios "$quadros" "$passo" "ref/$nome.ref" "$teclas" > /dev/null 2>&1
-done < lista.txt
 # pacotes falsos dos jogos comerciais (nomes e tamanhos da lista de software do MAME, conteúdo aleatório)
 # (a mesma versão da lista usada para gerar native/src/neogeo/sets.inc com o t7_neogeo_tabela.py)
 [ -f mame/hash/neogeo.xml ] || sparse mame https://github.com/mamedev/mame 511e0d59b12f5a8161df1f3c0e03a99613f45d20 /hash/neogeo.xml
@@ -231,13 +221,10 @@ hsync 09_hsync 600 10 0
 memory-card 18_memory_card 600 20 2
 som-teste somteste 600 30 0
 FIM_DA_LISTA
-while read -r nome pacote quadros passo teclas _; do
-  [ -f "ref/aes-$nome.ref" ] || REFSYS=aes ref/refneo geolith/libretro/geolith_libretro.so "pacotes/$pacote.neo" bios-aes "$quadros" "$passo" "ref/aes-$nome.ref" "$teclas" > /dev/null 2>&1
-done < lista-aes.txt
-# som: o volume de cada trecho é comparado com o do Geolith
-for nome in som-teste sound-music; do
-  pacote=$(grep "^$nome " lista.txt | cut -d' ' -f2)
-  teclas=$(grep "^$nome " lista.txt | cut -d' ' -f5)
-  [ -f "ref/$nome.aud" ] || AUDOUT="ref/$nome.aud" ref/refneo geolith/libretro/geolith_libretro.so "pacotes/$pacote.neo" bios 900 900 /dev/null "$teclas" > /dev/null 2>&1
-done
+# respostas de referência: o gabarito (native/tests/gabarito/neogeo: hash dos quadros, MVS e AES, e o volume do
+# som), em vez de compilar outros emuladores
+HERE=$TOOLS
+. "$TOOLS/gabarito.sh"
+gab_copia neogeo
+gab_roms neogeo pacotes/*.zip pacotes/*.neo
 echo "testes do Neo Geo prontos em $D"

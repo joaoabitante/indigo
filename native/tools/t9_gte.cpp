@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/ps1/gte.h"
 
 using namespace indigo;
@@ -217,7 +218,63 @@ void ressincroniza(const Ref& ref, Gte& g) {
   for (int r = 32; r < 64; r++) ref.wr(r, rd(g, r));
 }
 
-// ---- 2. diferencial
+// ---- 2. diferencial contra o gabarito (as respostas do Mednafen, gravadas pelo Índigo na 2.8.2): os mesmos casos
+// aleatórios, com os 64 registradores depois das escritas e de cada comando (e os ciclos) somados em blocos de
+// 1000 casos (ref/gte.blocos)
+void testDiffGabarito(const std::string& dir, long cases) {
+  gabarito::Blocos b;
+  if (!b.carrega(dir + "/ref/gte.blocos") && !gabarito::gravando()) { check(false, "falta ref/gte.blocos (rode t9_gte.sh)"); return; }
+  Gte g;
+  for (long c = 0; c < cases; c++) {
+    const bool all = (c & 3) != 3;
+    for (int r = 0; r < 64; r++) {
+      if (!all && (rnd() & 3)) continue;
+      wr(g, r, rndVal(r));
+    }
+    for (int r = 0; r < 64; r++) b.soma(rd(g, r));
+    const int n = 1 + (rnd() & 3);
+    for (int k = 0; k < n; k++) {
+      uint32_t op = rnd() & 0x1FFFFC0;
+      const uint32_t pick = rnd() % 100;
+      int code = pick < 92 ? kCodes[rnd() % (sizeof(kCodes) / sizeof(kCodes[0]))] : static_cast<int>(rnd() & 0x3F);
+      op |= static_cast<uint32_t>(code);
+      b.soma(static_cast<uint32_t>(g.command(op)));
+      for (int r = 0; r < 64; r++) b.soma(rd(g, r));
+    }
+    if ((c + 1) % 1000 == 0) b.fecha();
+  }
+  if (gabarito::gravando()) { gabarito::grava("ps1gte", "gte.blocos", b.gravado); return; }
+  std::printf("  diferencial contra o gabarito (Mednafen): %zu blocos de 1000 casos, %ld diferentes (primeiro: %ld)\n",
+              b.n, b.ruins, b.primeiro);
+  check(b.ok(), "diferencial contra o gabarito (Mednafen)");
+}
+
+void testDivideGabarito(const std::string& dir) {
+  gabarito::Blocos b;
+  if (!b.carrega(dir + "/ref/gte.divisao") && !gabarito::gravando()) { check(false, "falta ref/gte.divisao"); return; }
+  Gte g;
+  for (int r = 0; r < 64; r++) wr(g, r, 0);
+  wr(g, 32 + 27, 1);
+  for (uint32_t sz = 1; sz <= 0xFFFF; sz++) {
+    wr(g, 32 + 7, sz);
+    uint32_t hs[24];
+    int k = 0;
+    for (int d = 1; d <= 6; d++) hs[k++] = 2 * sz > static_cast<uint32_t>(d) ? 2 * sz - d : 0;
+    hs[k++] = 2 * sz; hs[k++] = sz; hs[k++] = sz - 1; hs[k++] = sz + 1; hs[k++] = 0; hs[k++] = 1; hs[k++] = 0xFFFF;
+    while (k < 24) hs[k++] = rnd() % 0x10000;
+    for (int i = 0; i < 24; i++) {
+      wr(g, 32 + 26, hs[i] & 0xFFFF);
+      g.command(0x00080001);
+      b.soma(rd(g, 24)); b.soma(rd(g, 63)); b.soma(rd(g, 19));
+    }
+    if (sz % 1024 == 0 || sz == 0xFFFF) b.fecha();
+  }
+  if (gabarito::gravando()) { gabarito::grava("ps1gte", "gte.divisao", b.gravado); return; }
+  std::printf("  divisão UNR: %zu blocos de divisores, %ld diferentes do gabarito (Mednafen)\n", b.n, b.ruins);
+  check(b.ok(), "divisão UNR contra o gabarito (Mednafen)");
+}
+
+// ---- 2b. diferencial ao vivo, só se alguém tiver a biblioteca da régua (o Índigo não a compila mais)
 void testDiff(const Ref& ref, long cases) {
   ref.init();
   Gte g;
@@ -391,10 +448,10 @@ int main(int argc, char** argv) {
   const long cases = argc > 2 ? std::atol(argv[2]) : 2000000;
   std::printf("== ps1-tests (vetores do console)\n");
   testPs1Tests(dir);
-  std::printf("== diferencial (régua: GTE do Mednafen)\n");
+  std::printf("== diferencial (gabarito: respostas do GTE do Mednafen)\n");
   Ref ref{};
   if (loadRef(dir, ref)) { testDiff(ref, cases); testDivide(ref); }
-  else { std::printf("  %s/libgteref.so não encontrada (rode t9_gte.sh)\n", dir.c_str()); check(false, "régua"); }
+  else { testDiffGabarito(dir, cases); testDivideGabarito(dir); }
   std::printf("== save state\n");
   testState();
   std::printf("== velocidade\n");

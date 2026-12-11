@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/VERSION" INDIGO_VERSION_FILE LIMIT_COUNT 1)  # versão única do PC e do Android
-project(IndigoNative VERSION ${INDIGO_VERSION_FILE} LANGUAGES CXX)
+project(IndigoNative VERSION ${INDIGO_VERSION_FILE} LANGUAGES C CXX)  # C: só o rcheevos (RetroAchievements)
 # ccache, se estiver instalado: recompila só o que mudou de verdade (troca de branch, build limpo, várias pastas de build)
 find_program(INDIGO_CCACHE ccache)
 if(INDIGO_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
@@ -90,6 +90,20 @@ add_library(indigo_core STATIC
 )
 target_include_directories(indigo_core PUBLIC src)
 
+# RetroAchievements: rcheevos v12.5.0 (MIT), copiado em src/third_party/rcheevos (ver README.indigo.txt lá).
+# Sem o RAIntegration, o rc_libretro e o hash dos jogos cifrados do 3DS.
+file(GLOB INDIGO_RCHEEVOS_SRC CONFIGURE_DEPENDS
+  src/third_party/rcheevos/src/*.c src/third_party/rcheevos/src/rapi/*.c
+  src/third_party/rcheevos/src/rcheevos/*.c src/third_party/rcheevos/src/rhash/*.c)
+add_library(indigo_rcheevos STATIC ${INDIGO_RCHEEVOS_SRC})
+target_include_directories(indigo_rcheevos PUBLIC src/third_party/rcheevos/include)
+target_compile_definitions(indigo_rcheevos PUBLIC RC_STATIC RC_CLIENT_SUPPORTS_HASH PRIVATE RC_HASH_NO_ENCRYPTED)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(indigo_rcheevos PRIVATE -w)  # código de terceiros: sem os avisos do Índigo
+endif()
+target_sources(indigo_core PRIVATE src/core/conquistas.cpp)
+target_link_libraries(indigo_core PUBLIC indigo_rcheevos)
+
 # Etapa 7 (clássicos e portáteis menores): cada console numa pasta própria
 file(GLOB INDIGO_ETAPA7_SRC CONFIGURE_DEPENDS
   src/a2600/*.cpp src/a7800/*.cpp src/atari/*.cpp src/a5200/*.cpp src/lynx/*.cpp src/ws/*.cpp src/vb/*.cpp src/pm/*.cpp src/tms/*.cpp src/msx/*.cpp src/vectrex/*.cpp
@@ -124,6 +138,8 @@ target_link_libraries(indigo-backuptest PRIVATE indigo_core)
 add_executable(indigo-robustez tools/robustez.cpp)
 add_executable(indigo-t_seguranca tools/t_seguranca.cpp)  # arquivos maliciosos montados no próprio teste
 target_link_libraries(indigo-t_seguranca PRIVATE indigo_core)
+add_executable(indigo-t_conquistas tools/t_conquistas.cpp)  # RetroAchievements com servidor falso na memória
+target_link_libraries(indigo-t_conquistas PRIVATE indigo_core)
 add_executable(indigo-nes6502test tools/nes6502test.cpp)
 add_executable(indigo-nestest tools/nestest.cpp)
 add_executable(indigo-dsp1test tools/dsp1test.cpp)
@@ -175,7 +191,7 @@ endif()
 option(INDIGO_APP "Compilar o aplicativo com janela (precisa do SDL3)" ON)
 if(INDIGO_APP)
   find_package(SDL3 CONFIG REQUIRED)
-  add_executable(indigo WIN32 src/app/main.cpp src/app/ui.cpp src/app/platform.cpp src/app/shelf.cpp src/app/cloud.cpp src/app/video.cpp src/app/text.cpp)
+  add_executable(indigo WIN32 src/app/main.cpp src/app/ui.cpp src/app/platform.cpp src/app/shelf.cpp src/app/cloud.cpp src/app/conquistas_app.cpp src/app/video.cpp src/app/text.cpp)
   include(cmake/embed.cmake)
   indigo_embed("${CMAKE_CURRENT_BINARY_DIR}/gen/fonts.h" indigo_font "${CMAKE_CURRENT_LIST_DIR}/res/fonts/Poppins-Regular.ttf" "${CMAKE_CURRENT_LIST_DIR}/res/fonts/Poppins-SemiBold.ttf")
   target_include_directories(indigo PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")

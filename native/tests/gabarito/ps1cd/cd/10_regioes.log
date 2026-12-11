@@ -1,0 +1,10 @@
+t=50432 INT3 12
+t=100864 INT3 02
+t=119808 INT2 02 00 20 00 53 43 45 45
+MARK ~ troca para o disco japonês (o Índigo dá o INT5 08h da tampa, o Beetle não)
+t=121856 INT5 01 08
+t=40170240 INT3 12
+MARK disco japonês
+t=42170368 INT3 02
+t=42220800 INT3 02
+t=42239744 INT2 02 00 20 00 53 43 45 49

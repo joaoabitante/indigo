@@ -288,6 +288,7 @@ export function landingTop({ app, zip, apk, tgz }) {
       <li><a href="#recursos">Recursos</a></li>
       <li><a href="#baixar">Baixar</a></li>
       <li><a href="#codigo">Código aberto</a></li>
+      <li><a href="#relatos">Relatos de teste</a></li>
       <li><a href="#perguntas">Perguntas</a></li>
     </ul>
     <a class="l-navplay" href="#jogar">${ICON.play}<span>Jogar</span></a>
@@ -540,7 +541,9 @@ export function landingMid({ press = [] } = {}) {
     ['O Índigo vem com jogos ou BIOS?', 'Não. O Índigo não traz nenhum jogo e nenhuma BIOS, e não indica onde baixar. Use cópias dos seus próprios cartuchos e discos.', 'faq-jogos'],
     ['Quais consoles pedem BIOS?', `${BIOS_TEXT} só abrem jogos com a BIOS do seu próprio console. Na primeira vez, o Índigo avisa qual arquivo falta: abra o arquivo da BIOS no Índigo do mesmo jeito que abre um jogo, e ele fica guardado. O Game & Watch usa o .zip do MAME, que traz o desenho da tela. Os outros sistemas rodam só com o jogo.`, 'faq-bios'],
     ['Quais arquivos de jogo ele abre?', 'Os arquivos comuns de cada console, inclusive dentro de .zip. Os jogos em CD abrem em .cue/.bin, .chd ou .iso.'],
-    ['Precisa de internet?', 'Não. O app roda tudo no aparelho e funciona sem internet.'],
+    ['Precisa de internet?', 'Não. O app roda tudo no aparelho e funciona sem internet. Só as conquistas do RetroAchievements (opcionais) e a nuvem dos saves usam a internet.'],
+    ['O que as conquistas do RetroAchievements enviam?', 'Nada, até você entrar com a sua conta do retroachievements.org no menu Conquistas (no Windows e no Android; em teste na versão 2.9). Depois disso, o app manda para o retroachievements.org o login, a identificação do jogo (um código calculado do arquivo; o jogo não é enviado) e as conquistas ganhas. A senha não fica guardada no aparelho, só o código de acesso que o site devolve.', 'faq-conquistas'],
+    ['O que os relatos de teste guardam?', 'Só o que você escreve no formulário (console, jogo, onde jogou, versão, se funcionou e o comentário) e a data. O site não pede nome nem e-mail e não guarda quem enviou. O relato só aparece na página depois de aprovado pelo criador do Índigo.'],
     ['Como levo meus saves para outro aparelho?', 'Pelo backup (.indigo), em Ajustes: ele junta saves e estados num arquivo só, que você abre no outro aparelho. A nuvem dos saves ainda está em teste e, por enquanto, é fechada: ela usa um PIN só, do criador do Índigo.'],
     ['Que dados a nuvem guarda?', 'Só saves, com o nome do jogo e do aparelho. O Índigo não pede nome, e-mail nem documento. Os jogos não vão para a nuvem; a única exceção é a função “Enviar para outro aparelho”, em que o jogo passa por um servidor durante a transferência e depois é apagado.'],
     ['O Windows avisou que o arquivo pode ser perigoso. E agora?', 'O Índigo ainda não tem assinatura digital, por isso o Windows desconfia de todo programa novo. Antes de extrair, clique com o botão direito no .zip, abra Propriedades e marque Desbloquear. Se aparecer “O Windows protegeu o computador”, clique em Mais informações e em Executar assim mesmo.'],
@@ -576,7 +579,76 @@ export function landingMid({ press = [] } = {}) {
     </ul>
   </div>
 </section>` : '';
-  return [open, why, pressHtml, faqHtml].join('\n');
+  return [open, why, pressHtml, relatosSection(), faqHtml].join('\n');
+}
+
+// Relatos de teste: formulário sem cadastro (api/relatos.js) e a lista dos aprovados, montada por web/relatos.js.
+// As listas de opções são as mesmas que a API aceita.
+const REL_CONSOLES = ['Game Boy', 'Game Boy Color', 'Game Boy Advance', 'NES', 'SNES', 'Nintendo 64', 'Nintendo DS',
+  'Master System', 'Game Gear', 'SG-1000', 'Mega Drive', '32X', 'Sega CD', 'Saturn', 'Dreamcast', 'PC Engine',
+  'PC Engine CD', 'PC-FX', 'PlayStation', 'Neo Geo', 'Neo Geo CD', 'Neo Geo Pocket', 'CPS1/CPS2', 'Atari 2600',
+  'Atari 5200', 'Atari 7800', 'Atari Lynx', 'Atari Jaguar', '3DO', 'MSX', 'ColecoVision', 'Intellivision',
+  'Vectrex', 'Virtual Boy', 'WonderSwan', 'Pokémon Mini', 'Game & Watch', 'Game.com', 'Mega Duck', 'Supervision',
+  'Famicom Disk System', 'Super Game Boy', 'Outro'];
+function relatosSection() {
+  const opt = (xs) => xs.map((x) => `<option>${esc(x)}</option>`).join('');
+  const radios = (name, xs) => xs.map((x, i) => `<label class="rel-radio"><input type="radio" name="${name}" value="${esc(x)}"${i === 0 && name === 'conquistas' ? ' checked' : ''}${name === 'resultado' ? ' required' : ''}> ${esc(x)}</label>`).join('');
+  return `<section class="l-sec" id="relatos" aria-labelledby="relTitle">
+  <div class="l-wrap">
+    <div class="l-head">
+      <p class="l-kicker">Comunidade</p>
+      <h2 id="relTitle">Relatos de teste</h2>
+      <p>Jogou algo no Índigo? Conte se funcionou. Cada relato ajuda a achar o que precisa melhorar, inclusive as conquistas do RetroAchievements, que estão em teste na versão 2.9.</p>
+    </div>
+    <div class="rel-grid">
+      <form class="rel-form" id="relForm" novalidate>
+        <div class="rel-row">
+          <label for="relConsole">Console</label>
+          <select id="relConsole" name="console" required><option value="">Escolha...</option>${opt(REL_CONSOLES)}</select>
+        </div>
+        <div class="rel-row">
+          <label for="relJogo">Jogo</label>
+          <input id="relJogo" name="jogo" required minlength="2" maxlength="80" autocomplete="off" placeholder="Ex.: Pokémon Emerald">
+        </div>
+        <div class="rel-row rel-two">
+          <div>
+            <label for="relPlat">Onde jogou</label>
+            <select id="relPlat" name="plataforma" required><option value="">Escolha...</option>${opt(['Windows', 'Android', 'Linux', 'Navegador'])}</select>
+          </div>
+          <div>
+            <label for="relVer">Versão do Índigo</label>
+            <input id="relVer" name="versao" maxlength="12" inputmode="decimal" autocomplete="off" placeholder="Ex.: 2.9.0">
+          </div>
+        </div>
+        <fieldset class="rel-row"><legend>O jogo funcionou?</legend>${radios('resultado', ['funciona', 'com problemas', 'não funciona'])}</fieldset>
+        <fieldset class="rel-row"><legend>Conquistas (RetroAchievements)</legend>${radios('conquistas', ['não testei', 'funcionaram', 'não funcionaram'])}</fieldset>
+        <div class="rel-row">
+          <label for="relTexto">Comentário (opcional)</label>
+          <textarea id="relTexto" name="texto" rows="4" maxlength="600" placeholder="O que funcionou, o que travou, em que parte do jogo..."></textarea>
+        </div>
+        <div class="rel-hp" aria-hidden="true"><label for="relSite">Deixe em branco</label><input id="relSite" name="site" tabindex="-1" autocomplete="off"></div>
+        <p class="rel-aviso">Não escreva nome, e-mail, telefone nem links. O relato não guarda quem enviou e só aparece aqui depois de aprovado.</p>
+        <button type="submit" class="b-primary"><span class="b-txt"><span class="b-t">Enviar relato</span></span></button>
+        <p class="rel-msg" id="relMsg" role="status" tabindex="-1"></p>
+      </form>
+      <div class="rel-pub">
+        <h3 class="rel-sub">Relatos aprovados</h3>
+        <ul class="rel-list" id="relLista" aria-live="polite"></ul>
+        <p class="rel-vazio" id="relVazio">Carregando os relatos...</p>
+      </div>
+    </div>
+    <p class="rel-mod-link"><button type="button" class="b-link" id="relModAbrir">Moderar relatos</button></p>
+    <div class="rel-mod" id="relMod" hidden>
+      <form id="relPinForm" class="rel-pin">
+        <label for="relPin">PIN da nuvem</label>
+        <input id="relPin" name="pin" type="password" autocomplete="off" required>
+        <button type="submit" class="b-mini">Abrir</button>
+      </form>
+      <p class="rel-msg" id="relModInfo" role="status"></p>
+      <ul class="rel-list" id="relPend"></ul>
+    </div>
+  </div>
+</section>`;
 }
 
 // Autista Empreende: fecha o conteúdo, logo depois do emulador do navegador
@@ -621,6 +693,7 @@ export function landingFooter({ app, autista }) {
       <li><a href="#baixar">Baixar</a></li>
       <li><a href="#jogar">Jogar no navegador</a></li>
       <li><a href="#codigo">Código aberto</a></li>
+      <li><a href="#relatos">Relatos de teste</a></li>
       <li><a href="#perguntas">Perguntas</a></li>
     </ul>
     <p class="foot-legal">O Índigo não traz jogos nem BIOS: use cópias suas. Os nomes dos consoles aparecem só para identificar compatibilidade e são marcas dos seus donos. O Índigo não tem ligação com nenhum fabricante.</p>

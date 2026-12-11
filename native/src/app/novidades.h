@@ -11,6 +11,18 @@ struct Versão {
 };
 
 inline constexpr Versão VERSOES[] = {
+    {"2.9", "11/12/2026",
+     {"Conquistas do RetroAchievements",
+      "(em teste): entre com a sua",
+      "conta no menu Conquistas",
+      "Modo casual. Consoles: GB, GBC,",
+      "GBA, NES, SNES, Mega Drive,",
+      "Master System, Game Gear,",
+      "SG-1000 e PC Engine",
+      "Conte se funcionou no seu jogo:",
+      "indigo.nexus, Relatos de teste",
+      "Windows e Android",
+      "Dreamcast: save state mais firme", nullptr}},
     {"2.8.3", "23/11/2026",
      {"CPS1/CPS2: pacotes certos que",
       "não eram reconhecidos agora",

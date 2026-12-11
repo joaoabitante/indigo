@@ -44,8 +44,13 @@ struct HttpResult {
   std::string contentType, error;
   std::vector<uint8_t> body;
 };
+// cabeçalhos opcionais: vazio = o padrão (agente "Indigo"; corpo como application/octet-stream).
+// O RetroAchievements pede um User-Agent próprio e POST de formulário (src/core/conquistas.h).
+struct HttpOpcoes {
+  std::string agente, tipo;
+};
 HttpResult http(const std::string& method, const std::string& url, const std::string& pin,
-                const std::vector<uint8_t>& body, int timeoutMs);
+                const std::vector<uint8_t>& body, int timeoutMs, const HttpOpcoes& opcoes = {});
 
 // Windows: "abrir com o Índigo" para as extensões de jogos, só para o usuário (HKCU, sem pedir administrador).
 // Entra na lista "Abrir com" de cada extensão; vira o padrão só onde nenhum outro programa é o padrão.

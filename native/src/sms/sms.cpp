@@ -163,6 +163,17 @@ int SMS::in(int port) {
   }
 }
 
+uint32_t SMS::raRead(uint32_t address, uint8_t* buffer, uint32_t n) const {
+  uint32_t done = 0;
+  for (; done < n; done++) {
+    const uint32_t a = address + done;
+    if (a < 0x2000) buffer[done] = ram[a];
+    else if (a < 0xA000) buffer[done] = cartRam[a - 0x2000];
+    else break;
+  }
+  return done;
+}
+
 void SMS::out(int port, int v) {
   const int p = port & 0xFF;
   if (gg && p <= 0x06) {

@@ -121,7 +121,8 @@ public class IndigoActivity extends SDLActivity {
 
     // requisição HTTP para a nuvem dos saves (chamada fora da linha da interface).
     // Resposta: status (4 bytes, big-endian), tipo do conteúdo + "\n", corpo. Status 0 = erro (corpo = mensagem).
-    public byte[] httpRequest(String method, String url, String pin, byte[] body, int timeoutMs) {
+    // agente e tipo vêm do C++ já preenchidos (padrão "Indigo" e application/octet-stream; o RetroAchievements usa outros)
+    public byte[] httpRequest(String method, String url, String pin, byte[] body, int timeoutMs, String agent, String type) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         HttpURLConnection c = null;
         try {
@@ -131,18 +132,19 @@ public class IndigoActivity extends SDLActivity {
             c.setReadTimeout(timeoutMs);
             c.setUseCaches(false);
             c.setRequestProperty("Cache-Control", "no-store");
+            if (agent != null && !agent.isEmpty()) c.setRequestProperty("User-Agent", agent);
             if (pin != null && !pin.isEmpty()) c.setRequestProperty("x-indigo-pin", pin);
             if (body != null) {
                 c.setDoOutput(true);
-                c.setRequestProperty("Content-Type", "application/octet-stream");
+                c.setRequestProperty("Content-Type", type == null || type.isEmpty() ? "application/octet-stream" : type);
                 c.setFixedLengthStreamingMode(body.length);
                 try (OutputStream os = c.getOutputStream()) { os.write(body); }
             }
             int status = c.getResponseCode();
             InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
-            String type = c.getContentType();
+            String respType = c.getContentType();
             out.write(new byte[] { (byte) (status >> 24), (byte) (status >> 16), (byte) (status >> 8), (byte) status });
-            out.write(((type == null ? "" : type) + "\n").getBytes(StandardCharsets.UTF_8));
+            out.write(((respType == null ? "" : respType) + "\n").getBytes(StandardCharsets.UTF_8));
             if (in != null) {
                 // até 64 MB, como no Windows (src/app/platform.cpp)
                 byte[] buf = new byte[16384];

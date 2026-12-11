@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/core/core.h"
 #include "../src/fds/fds.h"
 
@@ -463,9 +464,26 @@ int main(int argc, char** argv) {
           "o save volta no disco certo");
   }
 
-  std::printf("== régua: Mesen 2 com a mesma BIOS e o mesmo disco\n");
+  if (gabarito::gravando()) {  // grava o que o Índigo fez, no formato do ref/mesen.txt (400 quadros)
+    auto k = createCore(disco, "teste.fds", nullptr);
+    auto* f = dynamic_cast<FdsCore*>(k.get());
+    std::string out;
+    int e1 = -1;
+    for (int q = 0; q < 400; q++) {
+      f->runFrame();
+      char l[64];
+      std::snprintf(l, sizeof l, "%d %d %d %d %d\n", q + 1, ram(*f, 0x30), ram(*f, 0x10) | (ram(*f, 0x11) << 8),
+                    ram(*f, 0x12), ram(*f, 0xFF));
+      out += l;
+      if (ram(*f, 0x30) == 1 && e1 < 0) e1 = q;
+      if (e1 >= 0 && q == e1 + 120) f->setDiskSide(-1);
+      if (e1 >= 0 && q == e1 + 120 + 37) f->adapter().inserirJa(1);
+    }
+    gabarito::grava("fds", "mesen.txt", out);
+  }
+  std::printf("== gabarito: as respostas do Mesen 2 com a mesma BIOS e o mesmo disco\n");
   if (std::ifstream ref(dir + "/ref/mesen.txt"); ref) {
-    // mesma sequência do t7_fds_mesen.cc: 120 quadros depois do SAVE gravado tira o disco, 37 depois põe o lado B
+    // mesma sequência das respostas do Mesen 2 (o antigo t7_fds_mesen.cc): 120 quadros depois do SAVE gravado tira o disco, 37 depois põe o lado B
     std::vector<std::string> esperado;
     for (std::string l; std::getline(ref, l);) if (!l.empty()) esperado.push_back(l);
     auto k = createCore(disco, "teste.fds", nullptr);

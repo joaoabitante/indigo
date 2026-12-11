@@ -38,6 +38,15 @@ public:
   int in(int port) override;
   void out(int port, int v) override;
 
+  // RetroAchievements (mapa do SG-1000 no rcheevos): $0000-$03FF = RAM ($C000); $4000-$5FFF = RAM extra do
+  // cartucho ($8000). As expansões A e B não existem aqui (devolvem 0). -1 fora do mapa.
+  int raByte(uint32_t a) const {
+    if (a < 0x400) return a < ram.size() ? ram[a] : 0;
+    if (a < 0x4000) return 0;
+    if (a < 0x6000) return extraRam && a - 0x4000 < cartRam.size() ? cartRam[a - 0x4000] : 0;
+    return -1;
+  }
+
 protected:
   void updateIrq() override { cpu.irqLine = vdp.irq(); }
 
@@ -77,6 +86,10 @@ public:
   void importSave(const std::vector<uint8_t>&) override {}
   std::vector<uint8_t> saveState() override { return m_->saveState(); }
   void loadState(const std::vector<uint8_t>& s) override { m_->loadState(s); }
+  int raConsole() const override { return 33; }  // RC_CONSOLE_SG1000
+  uint32_t raRead(uint32_t a, uint8_t* b, uint32_t n) override {
+    return raCopy(a, b, n, [this](uint32_t x) { return m_->raByte(x); });
+  }
 
 private:
   std::unique_ptr<SG1000> m_;

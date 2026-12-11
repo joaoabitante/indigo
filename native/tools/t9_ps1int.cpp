@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/cdrom/cdrom.h"
 #include "../src/core/core.h"
 #include "../src/ps1/ps1.h"
@@ -91,6 +92,23 @@ uint32_t frameHash(const Core& c) {
   const uint32_t* p = c.framebuffer();
   for (int i = 0; i < c.width() * c.height(); i++) { h ^= p[i]; h *= 16777619u; }
   return h;
+}
+constexpr const char* SUITE_GAB = "ps1int";
+// gabarito dos quadros que só existem com a BIOS do console (ref/<nome>.hash: o hash do quadro, as respostas do
+// Beetle PSX gravadas pelo Índigo com a BIOS do João; nenhuma imagem da BIOS fica no repositório). Sem o arquivo,
+// avisa como gravar.
+void confereGabarito(const std::string& dir, const std::string& nome, const Core& c, const std::string& oque) {
+  char h[16];
+  std::snprintf(h, sizeof h, "%08x", frameHash(c));
+  if (gabarito::gravando()) { gabarito::grava(SUITE_GAB, nome + ".hash", std::string(h) + "\n"); return; }
+  std::ifstream f(dir + "/ref/" + nome + ".hash");
+  std::string g;
+  if (!(f >> g)) {
+    check(false, oque + ": falta o gabarito ref/" + nome + ".hash (grave com INDIGO_GRAVAR_GABARITO e a BIOS do console)");
+    return;
+  }
+  check(g == h, oque + " igual ao gabarito (Beetle)");
+  std::printf("%s: quadro %s ao gabarito (Beetle)\n", oque.c_str(), g == h ? "igual" : "DIFERENTE");
 }
 // fração de pontos parecidos (diferença de até 'tol' por canal) no melhor deslocamento de a dentro de b
 double similarity(const Image& a, const Image& b, int tol = 8) {
@@ -424,7 +442,7 @@ int runTool(int argc, char** argv) {
     frames = 1;
   }
   // roteiro de botões (PS1KEYS) e quadros gravados no caminho (PS1SHOTS + PS1SHOT); o mesmo formato do REF_KEYS do
-  // t9_ps1_ref.c, para comparar com o Beetle PSX com os mesmos botões
+  // antigo t9_ps1_ref.c (as mesmas teclas do gabarito)
   const std::vector<KeyStep> script = parseKeys(std::getenv("PS1KEYS"));
   std::vector<int> shots;
   if (const char* sh = std::getenv("PS1SHOTS"))
@@ -943,7 +961,7 @@ int main(int argc, char** argv) {
         check(sim > 0.995, "disco de teste: quadro " + std::to_string(sim * 100) + "% igual ao do Beetle");
         std::printf("disco de teste: quadro 3D (GTE + GPU) %.2f%% igual ao do Beetle PSX\n", sim * 100);
       } else {
-        check(false, "falta ref/beetle-parado.ppm (t9_ps1int.sh)");
+        confereGabarito(dir, "beetle-parado", c, "disco de teste: quadro 3D (GTE + GPU)");
       }
       const std::string tty = c.tty();
       int oks = 0;

@@ -174,6 +174,14 @@ uint8_t NES::peek(uint16_t a) {
   return 0;
 }
 
+int NES::raByte(uint32_t a) {
+  if (a < 0x2000) return ram[a & 0x7FF];
+  if (a < 0x6000) return 0;  // registradores do PPU, do APU e da E/S; área do mapeador
+  if (a > 0xFFFF) return -1;
+  if (a < 0x8000 && !mapper->customCpu) return a - 0x6000 < cart.prgRam.size() ? cart.prgRam[a - 0x6000] : 0;
+  return peek(static_cast<uint16_t>(a));
+}
+
 void NES::memWrite(uint16_t a, uint8_t v) {
   openBus = v;
   if (a < 0x2000) { ram[a & 0x7FF] = v; return; }

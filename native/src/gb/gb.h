@@ -53,6 +53,11 @@ public:
   std::vector<uint8_t> saveState();
   void loadState(const std::vector<uint8_t>& s);
 
+  // RetroAchievements (mapa do Game Boy / Color no rcheevos): $0000-$FFFF como a CPU vê, com a RAM de trabalho
+  // em bancos fixos ($D000 = banco 1) e a RAM do cartucho linear ($A000 = banco 0); $10000-$15FFF = bancos 2-7 da
+  // RAM do Color; $16000-$33FFF = bancos 1-15 da RAM do cartucho. -1 fora do mapa.
+  int raByte(uint32_t a) const;
+
 private:
   void tick();
   void incTima();
@@ -139,6 +144,11 @@ public:
   void setDmgPalette(const uint32_t* bg, const uint32_t* obj0, const uint32_t* obj1) override;
   std::vector<uint8_t> saveState() override { return gb_->saveState(); }
   void loadState(const std::vector<uint8_t>& s) override { gb_->loadState(s); }
+  // RC_CONSOLE_MEGADUCK (69) / GAMEBOY_COLOR (6) / GAMEBOY (4); o Super Game Boy conta como Game Boy
+  int raConsole() const override { return gb_->duck ? 69 : gb_->cgb ? 6 : 4; }
+  uint32_t raRead(uint32_t a, uint8_t* b, uint32_t n) override {
+    return raCopy(a, b, n, [this](uint32_t x) { return gb_->raByte(x); });
+  }
 
 private:
   std::unique_ptr<GB> gb_;

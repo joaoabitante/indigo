@@ -189,8 +189,15 @@ std::wstring widen(const std::string& s) {
 #endif
 
 HttpResult http(const std::string& method, const std::string& url, const std::string& pin, const std::vector<uint8_t>& body,
-                int timeoutMs) {
+                int timeoutMs, const HttpOpcoes& opcoes) {
   HttpResult r;
+  const std::string agente = opcoes.agente.empty() ? std::string("Indigo") : opcoes.agente;
+  const std::string tipo = opcoes.tipo.empty() ? std::string("application/octet-stream") : opcoes.tipo;
+  // cabeçalho com quebra de linha seria injeção de outro cabeçalho
+  if (agente.find_first_of("\r\n") != std::string::npos || tipo.find_first_of("\r\n") != std::string::npos) {
+    r.error = "Cabeçalho inválido.";
+    return r;
+  }
 #if defined(_WIN32)
   const std::wstring wurl = widen(url);
   URL_COMPONENTS uc{};
@@ -201,8 +208,9 @@ HttpResult http(const std::string& method, const std::string& url, const std::st
   wchar_t extra[2048] = {};
   uc.lpszExtraInfo = extra; uc.dwExtraInfoLength = 2047;
   if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) { r.error = "Endereço inválido."; return r; }
-  HINTERNET ses = WinHttpOpen(L"Indigo", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!ses) ses = WinHttpOpen(L"Indigo", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  const std::wstring wagente = widen(agente);
+  HINTERNET ses = WinHttpOpen(wagente.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!ses) ses = WinHttpOpen(wagente.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!ses) { r.error = "Sem acesso à rede."; return r; }
   WinHttpSetTimeouts(ses, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
   HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
@@ -213,7 +221,7 @@ HttpResult http(const std::string& method, const std::string& url, const std::st
   if (req) {
     std::wstring hdr = L"Cache-Control: no-store\r\n";
     if (!pin.empty()) hdr += L"x-indigo-pin: " + widen(pin) + L"\r\n";
-    if (!body.empty()) hdr += L"Content-Type: application/octet-stream\r\n";
+    if (!body.empty()) hdr += L"Content-Type: " + widen(tipo) + L"\r\n";
     const BOOL sent = WinHttpSendRequest(req, hdr.c_str(), static_cast<DWORD>(-1), body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<uint8_t*>(body.data()),
                                          static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0);
     if (sent && WinHttpReceiveResponse(req, nullptr)) {
@@ -246,15 +254,17 @@ HttpResult http(const std::string& method, const std::string& url, const std::st
 #elif defined(SDL_PLATFORM_ANDROID)
   // a IndigoActivity devolve [status (4 bytes, big-endian)] [tipo do conteúdo terminado em \n] [corpo]
   withActivity([&](JNIEnv* env, jobject act, jclass cls) {
-    jmethodID m = env->GetMethodID(cls, "httpRequest", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BI)[B");
+    jmethodID m = env->GetMethodID(cls, "httpRequest",
+                                   "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BILjava/lang/String;Ljava/lang/String;)[B");
     if (!m) { r.error = "Sem suporte a rede."; return; }
     jstring jm = env->NewStringUTF(method.c_str()), ju = env->NewStringUTF(url.c_str()), jp = env->NewStringUTF(pin.c_str());
+    jstring ja = env->NewStringUTF(agente.c_str()), jt = env->NewStringUTF(tipo.c_str());
     jbyteArray jb = nullptr;
     if (!body.empty()) {
       jb = env->NewByteArray(static_cast<jsize>(body.size()));
       env->SetByteArrayRegion(jb, 0, static_cast<jsize>(body.size()), reinterpret_cast<const jbyte*>(body.data()));
     }
-    auto res = static_cast<jbyteArray>(env->CallObjectMethod(act, m, jm, ju, jp, jb, static_cast<jint>(timeoutMs)));
+    auto res = static_cast<jbyteArray>(env->CallObjectMethod(act, m, jm, ju, jp, jb, static_cast<jint>(timeoutMs), ja, jt));
     if (res && !env->ExceptionCheck()) {
       const jsize n = env->GetArrayLength(res);
       std::vector<uint8_t> all(static_cast<size_t>(n));
@@ -268,12 +278,13 @@ HttpResult http(const std::string& method, const std::string& url, const std::st
         else { r.status = st; r.body.assign(all.begin() + static_cast<long>(p), all.end()); }
       }
     }
-    for (jobject o : {static_cast<jobject>(jm), static_cast<jobject>(ju), static_cast<jobject>(jp), static_cast<jobject>(jb), static_cast<jobject>(res)})
+    for (jobject o : {static_cast<jobject>(jm), static_cast<jobject>(ju), static_cast<jobject>(jp), static_cast<jobject>(ja), static_cast<jobject>(jt),
+                      static_cast<jobject>(jb), static_cast<jobject>(res)})
       if (o) env->DeleteLocalRef(o);
   });
   if (!r.status && r.error.empty()) r.error = "Sem conexão com a nuvem.";
 #else
-  (void)method; (void)url; (void)pin; (void)body; (void)timeoutMs;
+  (void)method; (void)url; (void)pin; (void)body; (void)timeoutMs; (void)agente; (void)tipo;
   r.error = "Nuvem não disponível neste sistema.";
 #endif
   return r;

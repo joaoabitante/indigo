@@ -216,6 +216,9 @@ public:
   uint8_t read(uint16_t a) override;
   void write(uint16_t a, uint8_t v) override;
   uint8_t peek(uint16_t a);  // sem efeito colateral (ferramentas de teste)
+  // RetroAchievements (mapa do NES no rcheevos): $0000-$FFFF como a CPU vê, sem ler registradores
+  // ($2000-$401F devolve 0). -1 fora do mapa.
+  int raByte(uint32_t a);
 
 private:
   void startCycle(bool forRead);
@@ -262,6 +265,10 @@ public:
   void importSave(const std::vector<uint8_t>& b) override;
   std::vector<uint8_t> saveState() override { return m_->saveState(); }
   void loadState(const std::vector<uint8_t>& s) override { m_->loadState(s); }
+  int raConsole() const override { return 7; }  // RC_CONSOLE_NINTENDO
+  uint32_t raRead(uint32_t a, uint8_t* b, uint32_t n) override {
+    return raCopy(a, b, n, [this](uint32_t x) { return m_->raByte(x); });
+  }
 
 private:
   std::unique_ptr<NES> m_;

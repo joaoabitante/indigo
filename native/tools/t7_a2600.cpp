@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/a2600/a2600.h"
 
 using indigo::a2600::A2600Core;
@@ -138,6 +139,23 @@ void screenTests(const std::string& dir) {
     int fr;
     std::string dims, hash;
     while (rf >> fr >> dims >> hash) ref.push_back({dims, hash});
+    if (gabarito::gravando()) {  // grava o que o Índigo fez, no formato do ref/<nome>.txt (300 quadros)
+      std::string out;
+      try {
+        A2600Core core(readFile(dir + "/" + path), nullptr);
+        for (int f = 0; f < 300; f++) {
+          core.setKeys(keysAt(f));
+          core.runFrame();
+          char l[64];
+          std::snprintf(l, sizeof l, "%d 160x%d %016llx\n", f, core.height(), static_cast<unsigned long long>(screenHash(core)));
+          out += l;
+        }
+        gabarito::grava("a2600", name + ".txt", out);
+      } catch (const std::exception& e) {
+        std::printf("  %s: não grava (%s)\n", name.c_str(), e.what());
+      }
+      continue;
+    }
     if (ref.empty()) continue;
     total++;
     std::string why;
@@ -150,8 +168,8 @@ void screenTests(const std::string& dir) {
         char d[32], h[32];
         std::snprintf(d, sizeof d, "160x%d", core.height());
         std::snprintf(h, sizeof h, "%016llx", static_cast<unsigned long long>(screenHash(core)));
-        if (ref[f].first != d) { why = "quadro " + std::to_string(f) + ": tela " + d + " (Stella " + ref[f].first + ")"; break; }
-        if (ref[f].second != h && !bad++) why = "quadro " + std::to_string(f) + " diferente do Stella";
+        if (ref[f].first != d) { why = "quadro " + std::to_string(f) + ": tela " + d + " (gabarito " + ref[f].first + ")"; break; }
+        if (ref[f].second != h && !bad++) why = "quadro " + std::to_string(f) + " diferente do gabarito (Stella)";
       }
       if (bad) why += " (" + std::to_string(bad) + " de " + std::to_string(ref.size()) + " quadros diferentes)";
     } catch (const std::exception& e) {
@@ -160,7 +178,7 @@ void screenTests(const std::string& dir) {
     check(why.empty(), name + ": " + why);
     if (why.empty()) okRoms++;
   }
-  std::printf("Telas: %d de %d ROMs iguais ao Stella em todos os quadros\n", okRoms, total);
+  std::printf("Telas: %d de %d ROMs iguais ao gabarito (Stella) em todos os quadros\n", okRoms, total);
 }
 
 // ---------------------------------------------------------------- bancos (cartuchos sintéticos do t7_a2600.sh)

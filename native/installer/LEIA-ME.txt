@@ -16,6 +16,23 @@ Licença
   A licença está em LICENCA.txt e os créditos de terceiros em TERCEIROS.txt, ao lado do programa.
   Código-fonte: https://github.com/joaoabitante/indigo
 
+Novo na 2.9
+- Conquistas do RetroAchievements, EM TESTE: funcionam nos testes do Índigo, mas ainda foram pouco testadas
+  com jogos de verdade. Conte se funcionou no seu jogo em https://indigo.nexus (Relatos de teste).
+- Para entrar (retroachievements.org): no menu do jogo ou nos Ajustes, "Conquistas..." >
+  "Entrar na conta", com o usuário e a senha da sua conta do site. A senha não fica guardada: o Índigo guarda só
+  o código de acesso que o site devolve (fora do backup .indigo). Para sair, "Sair da conta".
+- Consoles com conquistas nesta versão: Game Boy, Game Boy Color, Game Boy Advance, NES, SNES, Mega Drive,
+  Master System, Game Gear, SG-1000 e PC Engine. Os outros vêm nas próximas versões.
+- Ao abrir um jogo com conquistas, aparece quantas você já tem. Ao ganhar uma, aparece o nome e os pontos. A
+  lista do jogo, com o progresso, fica no menu "Conquistas...".
+- Modo casual: salvar e carregar estado continuam liberados. O modo hardcore ainda não existe no Índigo.
+- O que vai para o retroachievements.org, só depois que você entra na conta: o login, a identificação do jogo
+  (um código calculado do arquivo da ROM; a ROM não é enviada) e as conquistas ganhas. Sem entrar na conta,
+  nada é enviado.
+- Dreamcast: um estado salvo com uma voz de som recém-desligada não voltava exatamente igual ao carregar;
+  agora volta.
+
 Novo na 2.8.3
 - CPS1 e CPS2: a tabela de jogos guardava o tamanho errado de 124 arquivos que o MAME lê em partes (por exemplo
   o som de vários jogos de CPS2, como o sz3.01 do Street Fighter Alpha 3). Pacotes certos desses jogos não eram

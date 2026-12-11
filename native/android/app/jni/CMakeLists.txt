@@ -16,6 +16,7 @@ add_library(main SHARED
   ${NATIVE_ROOT}/src/app/platform.cpp
   ${NATIVE_ROOT}/src/app/shelf.cpp
   ${NATIVE_ROOT}/src/app/cloud.cpp
+  ${NATIVE_ROOT}/src/app/conquistas_app.cpp
   ${NATIVE_ROOT}/src/app/video.cpp
   ${NATIVE_ROOT}/src/app/text.cpp
 )

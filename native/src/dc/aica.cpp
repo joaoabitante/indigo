@@ -224,14 +224,16 @@ int Aica::voiceSample(int ch) {
   while (v.frac >= 0x10000) {
     v.frac -= 0x10000;
     if (pcms >= 2 && v.pos == lsa && !v.loopSaved) { v.loopS = v.adpcmS; v.loopStep = v.adpcmStep; v.loopSaved = true; }
-    v.pos++;
+    v.pos = (v.pos + 1) & 0xFFFF;  // contador de 16 bits (o mesmo limite da leitura do estado)
     if (v.pos >= lea && lea) {
       v.looped = true;
       if (r[0] & 0x200) {
         v.pos = lsa;
         if (pcms >= 2 && v.loopSaved) { v.adpcmS = v.loopS; v.adpcmStep = v.loopStep; }
       } else {
-        v.on = false; v.env = 0x3FF; v.stage = 3;
+        // voz desligada: a fração que sobrou (com passo alto passa de 0xFFFF) não vale mais nada; zerada, o
+        // estado salvo agora volta igual ao carregar (a leitura corta a fração em 16 bits)
+        v.on = false; v.env = 0x3FF; v.stage = 3; v.frac = 0;
         return 0;
       }
     }

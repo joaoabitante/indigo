@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/core/core.h"
 #include "../src/md32x/mars.h"
 #include "../src/md32x/sh2.h"
@@ -58,13 +59,27 @@ struct FlatBus : indigo::md32x::Sh2Bus {
 const char* RN[] = {"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
                     "pc", "pr", "sr", "gbr", "vbr", "mach", "macl", "ciclos", "memória"};
 
+// gabarito do SH-2 (ref/sh2.blocos): os 200000 casos em blocos de 100, uma linha "bloco hash" com o FNV-1a dos
+// 25 valores de cada caso (o sh2ref.bin do PicoDrive tinha 20 MB). O sh2ref.bin antigo ainda vale se estiver lá.
+constexpr size_t SH2_CASOS = 200000, SH2_BLOCO = 100;
+
 void cpuTests(const std::string& dir, const std::string& only) {
   std::vector<uint8_t> ref;
-  if (!readFile(dir + "/sh2ref.bin", ref) || ref.size() < 100) {
-    std::printf("SH-2 contra a referência: pulado (sem %s/sh2ref.bin)\n", dir.c_str());
+  std::vector<std::string> blocos;
+  {
+    std::ifstream bf(dir + "/ref/sh2.blocos");
+    for (std::string l; std::getline(bf, l);) if (!l.empty()) blocos.push_back(l);
+  }
+  const bool gravar = gabarito::gravando();
+  const bool porBloco = !readFile(dir + "/sh2ref.bin", ref) || ref.size() < 100;
+  if (porBloco && blocos.empty() && !gravar) {
+    std::printf("SH-2 contra a referência: pulado (sem %s/ref/sh2.blocos)\n", dir.c_str());
     return;
   }
-  const size_t n = ref.size() / 100;
+  const size_t n = porBloco ? SH2_CASOS : ref.size() / 100;
+  std::string gravado;
+  uint32_t hb = 2166136261u;
+  long blocosRuins = 0, primeiroBloco = -1;
   FlatBus bus;
   indigo::md32x::Sh2 cpu(bus, 0);
   Sh2Case c;
@@ -81,7 +96,19 @@ void cpuTests(const std::string& dir, const std::string& only) {
     const uint16_t slot = uint16_t((c.mem[0x102] << 8) | c.mem[0x103]);
     // DIV1 Rn,Rn: o MAME lê Rm depois de deslocar Rn; o código C do manual (e o Índigo) lê antes
     auto div1Same = [](uint16_t o) { return (o & 0xF00F) == 0x3004 && ((o >> 8) & 15) == ((o >> 4) & 15); };
-    if (div1Same(op) || div1Same(slot)) { skipped++; continue; }
+    const bool fimBloco = (i + 1) % SH2_BLOCO == 0;
+    auto fechaBloco = [&] {
+      if (!porBloco || !fimBloco) return;
+      char l[32];
+      std::snprintf(l, sizeof l, "%zu %08x", i / SH2_BLOCO, hb);
+      if (gravar) gravado += std::string(l) + "\n";
+      else if (i / SH2_BLOCO >= blocos.size() || blocos[i / SH2_BLOCO] != l) {
+        blocosRuins++;
+        if (primeiroBloco < 0) primeiroBloco = long(i / SH2_BLOCO);
+      }
+      hb = 2166136261u;
+    };
+    if (div1Same(op) || div1Same(slot)) { skipped++; fechaBloco(); continue; }
     int cyc = cpu.step();
     const bool taken = ((op >> 9) & 1) ? !(c.sr & 1) : (c.sr & 1);
     if (((op & 0xFD00) == 0x8D00) && !taken) cyc += cpu.step();  // BT/S, BF/S sem desvio: a referência roda o slot junto
@@ -89,6 +116,11 @@ void cpuTests(const std::string& dir, const std::string& only) {
     for (int k = 0; k < 16; k++) got[k] = cpu.r[k];
     got[16] = cpu.pc; got[17] = cpu.pr; got[18] = cpu.sr; got[19] = cpu.gbr; got[20] = cpu.vbr; got[21] = cpu.mach; got[22] = cpu.macl;
     got[23] = uint32_t(cyc); got[24] = crc32(bus.mem, 4096);
+    if (porBloco) {
+      for (uint32_t v : got) for (int b = 0; b < 4; b++) { hb ^= (v >> (8 * b)) & 255; hb *= 16777619u; }
+      fechaBloco();
+      continue;
+    }
     uint32_t exp[25];
     std::memcpy(exp, &ref[i * 100], 100);
     for (int k = 0; k < 25; k++) {
@@ -104,6 +136,13 @@ void cpuTests(const std::string& dir, const std::string& only) {
       bad++;
       break;
     }
+  }
+  if (porBloco) {
+    if (gravar) { gabarito::grava("32x", "sh2.blocos", gravado); return; }
+    std::printf("SH-2 (casos aleatórios contra o gabarito do PicoDrive/MAME): %zu casos em %zu blocos, %ld blocos diferentes"
+                " (primeiro: %ld; %ld com DIV1 Rn,Rn, pulados)\n", n, n / SH2_BLOCO, blocosRuins, primeiroBloco, skipped);
+    check(blocosRuins == 0, "SH-2: todos os casos iguais ao gabarito");
+    return;
   }
   int shown = 0;
   for (auto& kv : badByOp) if (shown++ < 40 || !only.empty()) std::printf("  %s: %ld diferentes (ex.: %s)\n", kv.first.c_str(), kv.second, example[kv.first].c_str());
@@ -427,7 +466,18 @@ void stateTests(const std::string& dir) {
 // ------------------------------------------------------------ som (PWM) comparado com o PicoDrive
 void audioTests(const std::string& dir) {
   std::vector<uint8_t> rom, ref;
-  if (!readFile(dir + "/ref/teste5.aud", ref) || !readFile(dir + "/hb/teste5.32x", rom)) { std::printf("som: pulado\n"); return; }
+  // gabarito: ref/teste5.env, o envelope (RMS a cada 735 amostras, sem a média) de cada canal; o .aud antigo ainda vale
+  std::vector<double> envGab[2];
+  {
+    std::ifstream ef(dir + "/ref/teste5.env");
+    for (double a, b; ef >> a >> b;) { envGab[0].push_back(a); envGab[1].push_back(b); }
+  }
+  const bool gravar = gabarito::gravando();
+  if ((!readFile(dir + "/ref/teste5.aud", ref) && envGab[0].empty() && !gravar) || !readFile(dir + "/hb/teste5.32x", rom)) {
+    std::printf("som: pulado\n");
+    return;
+  }
+  std::vector<double> envMine[2];
   indigo::md32x::Md32xCore core(rom, nullptr);
   core.setSampleRate(44100);
   std::vector<float> mineL, mineR, l(8192), r(8192);
@@ -445,6 +495,20 @@ void audioTests(const std::string& dir) {
     const std::vector<float>& mine = ch ? mineR : mineL;
     const size_t W = 735;
     std::vector<double> ea, eb;
+    if (ref.empty()) {
+      for (size_t i = 0; i + W <= mine.size(); i += W) {
+        double mb = 0, sb = 0;
+        for (size_t k = 0; k < W; k++) mb += mine[i + k];
+        mb /= W;
+        for (size_t k = 0; k < W; k++) { const double w = mine[i + k] - mb; sb += w * w; }
+        eb.push_back(std::sqrt(sb / W));
+      }
+      envMine[ch] = eb;
+      if (gravar) continue;
+      ea = envGab[ch];
+      ea.resize(std::min(ea.size(), eb.size()));
+      eb.resize(ea.size());
+    }
     for (size_t i = 0; i + W <= ref.size() / 4 && i + W <= mine.size(); i += W) {
       double sa = 0, sb = 0, ma = 0, mb = 0;
       for (size_t k = 0; k < W; k++) {
@@ -472,9 +536,19 @@ void audioTests(const std::string& dir) {
     for (size_t i = 0; i < ea.size(); i++) { ta += ea[i]; tb += eb[i]; }
     const double ratio = ta > 0 ? tb / ta : 0;
     char buf[200];
-    std::snprintf(buf, sizeof buf, "som PWM (%s): correlação do envelope %.3f, volume %.2f do PicoDrive", ch ? "direito" : "esquerdo", best, ratio);
+    std::snprintf(buf, sizeof buf, "som PWM (%s): correlação do envelope %.3f, volume %.2f do %s", ch ? "direito" : "esquerdo", best, ratio,
+                  ref.empty() ? "gabarito" : "PicoDrive");
     std::printf("  %s\n", buf);
     check(best >= 0.9 && ratio > 0.8 && ratio < 1.25, buf);
+  }
+  if (gravar) {
+    std::string o;
+    char t[48];
+    for (size_t i = 0; i < envMine[0].size() && i < envMine[1].size(); i++) {
+      std::snprintf(t, sizeof t, "%.4f %.4f\n", envMine[0][i], envMine[1][i]);
+      o += t;
+    }
+    gabarito::grava("32x", "teste5.env", o);
   }
 }
 
@@ -533,10 +607,21 @@ void refTests(const std::string& dir, const std::string& only, const std::string
     ls >> minimo;
     if (!only.empty() && only != nome) continue;
     std::vector<uint8_t> rom, ref;
-    if (!readFile(romPath[0] == '/' ? romPath : dir + "/" + romPath, rom) || !readFile(dir + "/ref/" + nome + ".ref", ref)) {
+    // gabarito: ref/<nome>.hash, uma linha por quadro amostrado ("largura altura hash" das cores em 5 bits, FNV-1a);
+    // o .ref antigo, com os pontos do PicoDrive, ainda vale se estiver lá
+    std::vector<std::string> hashes;
+    {
+      std::ifstream hf(dir + "/ref/" + nome + ".hash");
+      for (std::string l; std::getline(hf, l);) if (!l.empty()) hashes.push_back(l);
+    }
+    const bool gravar = gabarito::gravando();
+    if (!readFile(romPath[0] == '/' ? romPath : dir + "/" + romPath, rom) ||
+        (!readFile(dir + "/ref/" + nome + ".ref", ref) && hashes.empty() && !gravar)) {
       check(false, nome + ": faltam arquivos");
       continue;
     }
+    std::string gravado;
+    size_t hashPos = 0;
     indigo::md32x::Md32xCore core(rom, nullptr);
     core.setSampleRate(44100);
     std::vector<float> l(8192), r(8192);
@@ -550,6 +635,19 @@ void refTests(const std::string& dir, const std::string& only, const std::string
       while (n) { const size_t k = std::min<size_t>(n, 8192); core.pullAudio(l.data(), r.data(), k); n -= k; }
       if ((f + 1) % passo) continue;
       total++;
+      if (ref.empty()) {  // gabarito (ou gravando o gabarito)
+        uint32_t hsh = 2166136261u;
+        const uint32_t* fb = core.framebuffer();
+        for (int i = 0; i < core.width() * core.height(); i++)
+          for (int sh : {0, 8, 16}) { hsh ^= ((fb[i] >> sh) & 255) >> 3; hsh *= 16777619u; }
+        char lh[48];
+        std::snprintf(lh, sizeof lh, "%d %d %08x", core.width(), core.height(), hsh);
+        if (gravar) { gravado += std::string(lh) + "\n"; iguais++; continue; }
+        if (hashPos < hashes.size() && hashes[hashPos] == lh) iguais++;
+        else if (primeiro < 0) { primeiro = f + 1; difPrimeiro = 1; }
+        hashPos++;
+        continue;
+      }
       if (pos + 4 > ref.size()) break;
       const int w = ref[pos] | (ref[pos + 1] << 8), h = ref[pos + 2] | (ref[pos + 3] << 8);
       pos += 4;
@@ -588,8 +686,9 @@ void refTests(const std::string& dir, const std::string& only, const std::string
         }
       }
     }
+    if (gravar) gabarito::grava("32x", nome + ".hash", gravado);
     char buf[200];
-    if (primeiro < 0) std::snprintf(buf, sizeof buf, "%s: %d de %d quadros iguais ao PicoDrive", nome.c_str(), iguais, total);
+    if (primeiro < 0) std::snprintf(buf, sizeof buf, "%s: %d de %d quadros iguais ao %s", nome.c_str(), iguais, total, ref.empty() ? "gabarito" : "PicoDrive");
     else if (minimo < 100) std::snprintf(buf, sizeof buf, "%s: %d de %d quadros iguais (mínimo %d%%)", nome.c_str(), iguais, total, minimo);
     else std::snprintf(buf, sizeof buf, "%s: %d de %d quadros iguais (primeira diferença no quadro %d: %ld pontos%s)",
                        nome.c_str(), iguais, total, primeiro, difPrimeiro, difPrimeiro < 0 ? ", tamanho" : "");

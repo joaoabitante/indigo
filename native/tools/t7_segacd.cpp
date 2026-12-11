@@ -19,8 +19,10 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/cdrom/cdrom.h"
 #include "../src/core/core.h"
+#include "../src/core/zip.h"
 #include "../src/segacd/segacd.h"
 
 using namespace indigo;
@@ -144,9 +146,47 @@ void writePpm(const std::string& path, const uint32_t* px, int w, int h) {
   std::fclose(f);
 }
 
+// hash dos níveis de um quadro (gabarito ref/teste.hash: "largura altura hash" por quadro amostrado)
+std::string frameHashLine(const Run& run, size_t k) {
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < run.w[k] * run.h[k]; i++)
+    for (int sh : {0, 8, 16}) { h ^= static_cast<uint32_t>(quant(run.frames[k][i], sh)); h *= 16777619u; }
+  char b[48];
+  std::snprintf(b, sizeof b, "%d %d %08x", run.w[k], run.h[k], h);
+  return b;
+}
+
 void frameTests(Run& run) {
   std::vector<uint8_t> ref;
-  if (!readFile(g_dir + "/ref/teste.ref", ref)) { check(false, "falta ref/teste.ref (rode o t7_segacd.sh)"); return; }
+  if (gabarito::gravando()) {
+    std::string o;
+    for (size_t k = 0; k < run.frames.size(); k++) o += frameHashLine(run, k) + "\n";
+    gabarito::grava("segacd", "teste.hash", o);
+    return;
+  }
+  if (!readFile(g_dir + "/ref/teste.ref", ref)) {
+    std::ifstream hf(g_dir + "/ref/teste.hash");
+    std::vector<std::string> hs;
+    for (std::string l; std::getline(hf, l);) if (!l.empty()) hs.push_back(l);
+    if (hs.empty()) { check(false, "falta ref/teste.hash (rode o t7_segacd.sh)"); return; }
+    int iguais = 0, total = 0, primeiro = -1, iguaisFim = 0, totalFim = 0;
+    for (size_t k = 0; k < run.frames.size() && k < hs.size(); k++) {
+      const int quadro = static_cast<int>(k + 1) * STEP;
+      const bool eq = frameHashLine(run, k) == hs[k];
+      total++;
+      if (eq) iguais++;
+      else if (primeiro < 0) primeiro = quadro;
+      if (quadro >= 1550) { totalFim++; if (eq) iguaisFim++; }
+    }
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "quadros iguais ao gabarito: %d de %d (primeira diferença no quadro %d)", iguais, total, primeiro);
+    std::printf("  %s\n", buf);
+    check(iguais == total, buf);
+    std::snprintf(buf, sizeof buf, "telas de resultados (quadros 1550 a 2100) iguais ao gabarito: %d de %d", iguaisFim, totalFim);
+    std::printf("  %s\n", buf);
+    check(totalFim > 0 && iguaisFim == totalFim, buf);
+    return;
+  }
   size_t pos = 0;
   int iguais = 0, total = 0, primeiro = -1, iguaisFim = 0, totalFim = 0;
   long difPrimeiro = 0;
@@ -320,7 +360,26 @@ void audioTests(Run& run) {
     if (f) std::fclose(f);
   }
   std::vector<uint8_t> ref;
-  if (!readFile(g_dir + "/ref/teste.aud", ref)) { check(false, "falta ref/teste.aud"); return; }
+  if (gabarito::gravando()) {
+    // só os trechos usados abaixo (PCM e CD-DA, com folga para o deslocamento); o resto fica em zero e o arquivo
+    // é comprimido depois em teste.aud.z (DEFLATE cru)
+    std::string o(run.audio.size() * 4, '\0');
+    for (size_t i = 0; i < run.audio.size(); i++) {
+      const double q = i / 735.7;
+      if (!((q >= 895 && q <= 1085) || (q >= 1110 && q <= 1500))) continue;
+      const int16_t a = static_cast<int16_t>(run.audio[i]), b = static_cast<int16_t>(run.audioR[i]);
+      o[i * 4] = char(a & 255); o[i * 4 + 1] = char((a >> 8) & 255); o[i * 4 + 2] = char(b & 255); o[i * 4 + 3] = char((b >> 8) & 255);
+    }
+    gabarito::grava("segacd", "teste.aud", o);
+    return;
+  }
+  if (!readFile(g_dir + "/ref/teste.aud", ref)) {
+    std::vector<uint8_t> z;
+    if (!readFile(g_dir + "/ref/teste.aud.z", z) || !zip::inflate(z.data(), z.size(), ref)) {
+      check(false, "falta ref/teste.aud.z");
+      return;
+    }
+  }
   std::vector<float> gl, gr;
   for (size_t i = 0; i + 4 <= ref.size(); i += 4) {
     gl.push_back(static_cast<int16_t>(ref[i] | (ref[i + 1] << 8)));
@@ -351,7 +410,7 @@ void audioTests(Run& run) {
       }
     }
     char buf[240];
-    std::snprintf(buf, sizeof buf, "som do %s: forma de onda com correlação %.4f/%.4f (deslocamento %d amostras), volume %.3f/%.3f do GPGX",
+    std::snprintf(buf, sizeof buf, "som do %s: forma de onda com correlação %.4f/%.4f (deslocamento %d amostras), volume %.3f/%.3f do gabarito",
                   t.nome, best[0], best[1], bestSh, rl, rr);
     std::printf("  %s\n", buf);
     check(best[0] >= t.minCorr && best[1] >= t.minCorr && rl > 0.95 && rl < 1.05 && rr > 0.95 && rr < 1.05, buf);
@@ -442,7 +501,7 @@ void unitTests();
 
 }  // namespace
 
-// definido em t7_segacd_unidade.inc (mesmo gerador aleatório do refunidade.c)
+// definido em t7_segacd_unidade.inc (o gabarito ref/unidade.txt foi gravado com estes casos)
 #include "t7_segacd_unidade.inc"
 
 int main(int argc, char** argv) {

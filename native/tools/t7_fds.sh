@@ -4,9 +4,8 @@
 #  - BIOS de teste (t7_fds_bios.s, escrita para o Índigo; 8 KB em $E000) -> testbios.rom
 #  - programa de teste (t7_fds_jogo.s, em $6000) e os discos montados pelo t7_fds_disco.py:
 #    teste.fds (cabeçalho fwNES, 2 lados), teste_semcab.fds, teste.qd e teste_crcruim.qd
-#  - régua (opcional): o núcleo do Mesen 2 (GPL-3.0) com t7_fds_mesen.cc roda a mesma BIOS e o mesmo disco e
-#    grava ref/mesen.txt (estado do jogo quadro a quadro). Usa os .o do Mesen 2 que o t7_pce.sh compila em
-#    roms/pce/src/mesen2; sem eles, a régua fica de fora (o indigo-t7_fds pula essa parte).
+#  - ref/mesen.txt: o gabarito (native/tests/gabarito/fds, veja tools/gabarito.sh), o estado do jogo quadro a
+#    quadro. Não compila nem roda outros emuladores.
 # Monta com o ca65/ld65 do cc65 (zlib): usa o do PATH, o de /root/ref/cc65 ou baixa e compila em <pasta>/cc65.
 # Depois: indigo-t7_fds /root/indigo-env/roms/fds
 set -e
@@ -38,15 +37,8 @@ FIM
 python3 "$TOOLS/t7_fds_disco.py" prog.bin .
 ls -l testbios.rom prog.bin teste.fds teste_semcab.fds teste.qd teste_crcruim.qd
 
-# ------------------------------------------------------------------ régua: Mesen 2
-M=${MESEN2:-$(dirname "$D")/pce/src/mesen2}
-if [ -f "$M/Core/NES/Mappers/FDS/Fds.o" ]; then
-  mkdir -p ref mesen-home/Firmware
-  cp testbios.rom mesen-home/Firmware/disksys.rom
-  (cd "$M" && g++ -O2 --std=c++17 -I "$M" -I "$M/Core" -I "$M/Utilities" -o "$D/ref/t7_fds_mesen" \
-     "$TOOLS/t7_fds_mesen.cc" $(find Core Utilities SevenZip Lua -name '*.o') -pthread 2>/dev/null)
-  ref/t7_fds_mesen "$D/mesen-home" "$D/teste.fds" 400 > ref/mesen.txt 2>/dev/null
-  echo "régua do Mesen 2: $(wc -l < ref/mesen.txt) quadros"
-else
-  echo "sem o Mesen 2 compilado em $M (rode antes tools/t7_pce.sh): régua pulada"
-fi
+# respostas de referência: o gabarito (native/tests/gabarito/fds), em vez de compilar outros emuladores
+HERE=$TOOLS
+. "$TOOLS/gabarito.sh"
+gab_copia fds
+gab_roms fds testbios.rom teste.fds

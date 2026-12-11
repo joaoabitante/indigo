@@ -116,6 +116,14 @@ public:
   int in(int) override { return 0xFF; }
   void out(int, int) override {}
   const std::vector<uint8_t>& workRam() const { return ram_; }  // usado pelos testes
+  // RetroAchievements (mapa do Mega Drive no rcheevos): $00000-$0FFFF = RAM do 68000 ($FF0000) e
+  // $10000-$1FFFF = SRAM do cartucho. A RAM vai com os bytes trocados de dois em dois (endereço XOR 1), como o
+  // Genesis Plus GX expõe e como as conquistas do site foram escritas. -1 fora do mapa.
+  int raByte(uint32_t a) const {
+    if (a < 0x10000) return (a ^ 1) < ram_.size() ? ram_[a ^ 1] : 0;
+    if (a < 0x20000) return a - 0x10000 < sram_.size() ? sram_[a - 0x10000] : 0;
+    return -1;
+  }
   // VdpHost
   uint16_t dmaRead(uint32_t a) override;
   void lineDrawn(int row, uint32_t* px, const uint8_t* idx, int w) override { if (ext) ext->busLineDrawn(row, px, idx, w); }
@@ -198,6 +206,10 @@ public:
   void importSave(const std::vector<uint8_t>& b) override { m_->importSave(b); }
   std::vector<uint8_t> saveState() override { return m_->saveState(); }
   void loadState(const std::vector<uint8_t>& s) override { m_->loadState(s); }
+  int raConsole() const override { return 1; }  // RC_CONSOLE_MEGA_DRIVE
+  uint32_t raRead(uint32_t a, uint8_t* b, uint32_t n) override {
+    return raCopy(a, b, n, [this](uint32_t x) { return m_->raByte(x); });
+  }
 
 private:
   std::unique_ptr<MD> m_;

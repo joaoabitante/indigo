@@ -2,6 +2,16 @@
 
 Gerado de `web/changelog.js` (o mesmo texto aparece no cartão “Registro” da página).
 
+## 11/12/2026 · App 2.9: conquistas do RetroAchievements (em teste)
+
+- Conquistas do RetroAchievements, em teste: entre com a sua conta do retroachievements.org no menu "Conquistas..." (Windows e Android). Modo casual: salvar e carregar estado continuam liberados.
+- Consoles com conquistas nesta versão: Game Boy, Game Boy Color, Game Boy Advance, NES, SNES, Mega Drive, Master System, Game Gear, SG-1000 e PC Engine.
+- Só depois de entrar na conta o app envia ao retroachievements.org o login, a identificação do jogo (um código calculado do arquivo; o jogo não vai) e as conquistas ganhas. A senha não fica guardada.
+- Relatos de teste no site: conte se o seu jogo funcionou (sem cadastro); os relatos aparecem depois de aprovados.
+- Dreamcast: um estado salvo com uma voz de som recém-desligada agora volta exatamente igual ao carregar.
+
+**Testes:** Validação completa sem emuladores externos (gabarito): 1047 comparações iguais, 0 problemas; robustez com ASan/UBSan em duas sementes, 0 problemas; conquistas com servidor falso 105/0; uso do app 121/0. Login e jogos no servidor de verdade ainda em teste pela comunidade.
+
 ## 23/11/2026 · App 2.8.3: mais jogos de CPS1/CPS2 abrem e avisos claros de download
 
 - CPS1 e CPS2: a tabela de jogos guardava o tamanho errado de 124 arquivos que o MAME lê em partes (como o som de vários jogos de CPS2). Pacotes certos desses jogos não eram reconhecidos e agora abrem.

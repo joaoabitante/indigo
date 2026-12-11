@@ -119,6 +119,23 @@ int GB::read(int addr) {
   return ie;
 }
 
+int GB::raByte(uint32_t a) const {
+  const std::vector<uint8_t>& sram = cart->ram;
+  const auto at = [](const std::vector<uint8_t>& v, size_t i) { return i < v.size() ? v[i] : 0; };
+  if (a < 0x8000) return cart->readRom(static_cast<int>(a));
+  if (a < 0xA000) return at(ppu.vram, (static_cast<size_t>(ppu.vbk) << 13) | (a & 0x1FFF));
+  if (a < 0xC000) return at(sram, a - 0xA000);
+  if (a < 0xE000) return at(wram, a - 0xC000);           // bancos 0 e 1 (fixos para o RetroAchievements)
+  if (a < 0xFE00) return at(wram, a - 0xE000);           // espelho de $C000
+  if (a < 0xFEA0) return at(ppu.oam, a & 0xFF);
+  if (a < 0xFF80) return 0;                              // sem uso e E/S
+  if (a < 0xFFFF) return at(hram, a & 0x7F);
+  if (a == 0xFFFF) return ie & 0xFF;
+  if (a < 0x16000) return cgb ? at(wram, 0x2000 + (a - 0x10000)) : 0;
+  if (a < 0x34000) return at(sram, 0x2000 + (a - 0x16000));
+  return -1;
+}
+
 void GB::write(int addr, int v) {
   if (addr < 0x8000) { cart->writeRom(addr, v); return; }
   if (addr < 0xA000) { if (!ppu.vramLocked()) ppu.vram[(ppu.vbk << 13) | (addr & 0x1FFF)] = static_cast<uint8_t>(v); return; }

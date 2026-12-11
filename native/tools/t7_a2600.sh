@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Atari 2600: baixa as ROMs de teste e gera as telas de referência com o Stella (fora do repositório).
+# Atari 2600: baixa as ROMs de teste e copia o gabarito das telas (native/tests/gabarito/a2600).
 #   - 6502.ts (aux/2600): ROMs de teste do TIA (posicionamento, RESx/NUSIZ no meio da linha, HMOVE, estrelas...)
 #     e o teste funcional do 6502 de Klaus Dormann;
 #   - Gopher2600: teste do modo decimal do 6502 (Bruce Clark, versão de Klaus Dormann);
 #   - 8bitworkshop: exemplos de programação do 2600 (montados aqui com o dasm);
 #   - cartuchos sintéticos gerados aqui, um por esquema de bancos (F8, F6, F4, SC, FA, F0, UA, FE, E0, E7, 3F, DPC);
-#   - Stella (commit fixo): compilado como núcleo libretro com RAM/CPU sem sorteio, mais um pequeno programa que
-#     roda cada ROM por 300 quadros com uma sequência fixa de botões e grava o hash de cada tela (160 x linhas,
-#     cores da paleta padrão do Stella). O t7_a2600 compara cada quadro do Índigo com esses hashes.
+#   - o gabarito (veja tools/gabarito.sh): o hash de cada tela (160 x linhas, cores da paleta padrão) em 300
+#     quadros com uma sequência fixa de botões, as respostas do Stella gravadas pelo Índigo na 2.8.2. O t7_a2600
+#     compara cada quadro com esses hashes. Não compila nem roda outros emuladores.
 # Uso: t7_a2600.sh [pasta]   (padrão /root/indigo-env/roms/a2600)
 set -e
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 D="${1:-/root/indigo-env/roms/a2600}"
 mkdir -p "$D"
 cd "$D"
@@ -20,10 +21,9 @@ clone() { # pasta url commit: busca só esse commit; se não der, o mais recente
   git -C "$1" -c advice.detachedHead=false checkout -q FETCH_HEAD
 }
 clone 6502ts https://github.com/6502ts/6502.ts 9c59f7d01e316a290480dd432a41cbab4e0238a9
-clone gopher https://github.com/JetSetIlly/Gopher2600 HEAD
-clone 8bw https://github.com/sehugg/8bitworkshop HEAD
-clone dasm https://github.com/dasm-assembler/dasm HEAD
-clone stella https://github.com/stella-emu/stella 2c3d7023e9136f75c789803b44f119d8749dc104
+clone gopher https://github.com/JetSetIlly/Gopher2600 74c544203378c1448a33c29bc8b4586079b050f4
+clone 8bw https://github.com/sehugg/8bitworkshop 954c25b8925ceb266d7aeb14aeae5f909c8ca143
+clone dasm https://github.com/dasm-assembler/dasm e629d260b92dd8d2b5c2ff11cbbc6265ebb46946
 
 # dasm e os exemplos do 8bitworkshop
 [ -x dasm/bin/dasm ] || make -C dasm -j4 >/dev/null 2>&1
@@ -34,115 +34,7 @@ for f in 8bw/presets/vcs/examples/*.a; do
   dasm/bin/dasm "$f" -f3 -I8bw/presets/vcs -Idasm/machines/atari2600 -o"8bw-bin/$n.bin" >/dev/null 2>&1 || rm -f "8bw-bin/$n.bin"
 done
 
-# Stella como núcleo libretro, sem sorteio de RAM/registradores/temporizador (para a referência ser repetível)
-L=stella/src/os/libretro
-if ! grep -q 'plr.ramrandom' $L/StellaLIBRETRO.cxx; then
-  sed -i 's|  settings.setValue("speed", 1.0);|  settings.setValue("speed", 1.0);\n  settings.setValue("plr.ramrandom", false); settings.setValue("plr.cpurandom", ""); settings.setValue("plr.tv.jitter", false); settings.setValue("plr.tiadriven", false);|' $L/StellaLIBRETRO.cxx
-fi
-# o temporizador do RIOT também começa sorteado no Stella; aqui começa em 0, como no Índigo
-sed -i 's/  myTimer = mySystem->randGenerator().next() \& 0xffU;/  myTimer = 0;/' stella/src/emucore/M6532.cxx
-grep -q '  myTimer = 0;' stella/src/emucore/M6532.cxx || { echo "não consegui fixar o temporizador do Stella"; exit 1; }
-# e os botões mudam no começo do quadro (o Stella espalha as mudanças pelo meio do quadro; o Índigo recebe as
-# teclas uma vez por quadro, antes de rodá-lo)
-sed -i 's|t.pos = myCyclesLastWindow \* (++k) / (pending + 1);|t.pos = 0; ++k;|' stella/src/emucore/Event.hxx
-grep -q 't.pos = 0; ++k;' stella/src/emucore/Event.hxx || { echo "não consegui fixar a entrada do Stella"; exit 1; }
-[ -f $L/stella_libretro.so ] || make -C $L -j"$(nproc)" >/dev/null 2>&1
-
 mkdir -p ref-tools ref
-cat > ref-tools/front.cpp <<'EOF'
-// roda um núcleo libretro (uso: front nucleo.so rom quadros script [quadro saida.ppm]) e imprime "quadro LxA hash" de cada tela (FNV-1a 64 dos bytes B,G,R de cada ponto)
-#include <dlfcn.h>
-#include <array>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <vector>
-#include "libretro.h"
-static std::vector<std::array<int, 3>> script;
-static int frameNo = 0;
-static uint32_t curMask = 0;
-static int dumpFrame = -1;
-static const char* dumpPath = nullptr;
-static bool env(unsigned cmd, void* data) {
-  if (cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) return *(int*)data == RETRO_PIXEL_FORMAT_XRGB8888;
-  if (cmd == RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY || cmd == RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY) {
-    *(const char**)data = "/tmp";
-    return true;
-  }
-  return false;
-}
-static void video(const void* d, unsigned w, unsigned h, size_t pitch) {
-  if (!d) return;
-  uint64_t f = 1469598103934665603ull;
-  for (unsigned y = 0; y < h; y++)
-    for (unsigned x = 0; x < w; x++) {
-      uint32_t c = ((const uint32_t*)((const uint8_t*)d + y * pitch))[x] & 0xFFFFFF;
-      for (int k = 0; k < 3; k++) { f ^= (c >> (8 * k)) & 0xFF; f *= 1099511628211ull; }
-    }
-  printf("%d %ux%u %016llx\n", frameNo, w, h, (unsigned long long)f);
-  if (frameNo == dumpFrame && dumpPath) {  // opcional: grava a tela em PPM (para comparar a olho)
-    FILE* o = fopen(dumpPath, "wb");
-    fprintf(o, "P6 %u %u 255\n", w, h);
-    for (unsigned y = 0; y < h; y++)
-      for (unsigned x = 0; x < w; x++) {
-        uint32_t c = ((const uint32_t*)((const uint8_t*)d + y * pitch))[x];
-        uint8_t b[3] = {uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c)};
-        fwrite(b, 1, 3, o);
-      }
-    fclose(o);
-  }
-}
-static void audio(int16_t, int16_t) {}
-static size_t audioBatch(const int16_t*, size_t n) { return n; }
-static void poll() {}
-static int16_t state(unsigned port, unsigned dev, unsigned, unsigned id) {
-  if (port != 0 || dev != RETRO_DEVICE_JOYPAD) return 0;
-  switch (id) {
-    case RETRO_DEVICE_ID_JOYPAD_B: return (curMask & 1) != 0;
-    case RETRO_DEVICE_ID_JOYPAD_SELECT: return (curMask & 4) != 0;
-    case RETRO_DEVICE_ID_JOYPAD_START: return (curMask & 8) != 0;
-    case RETRO_DEVICE_ID_JOYPAD_RIGHT: return (curMask & 16) != 0;
-    case RETRO_DEVICE_ID_JOYPAD_LEFT: return (curMask & 32) != 0;
-    case RETRO_DEVICE_ID_JOYPAD_UP: return (curMask & 64) != 0;
-    case RETRO_DEVICE_ID_JOYPAD_DOWN: return (curMask & 128) != 0;
-  }
-  return 0;
-}
-int main(int argc, char** argv) {
-  if (argc < 5) return 2;
-  void* h = dlopen(argv[1], RTLD_NOW);
-  if (!h) { fprintf(stderr, "%s\n", dlerror()); return 2; }
-#define S(n) auto n = (decltype(&::n))dlsym(h, #n)
-  S(retro_set_environment); S(retro_set_video_refresh); S(retro_set_audio_sample); S(retro_set_audio_sample_batch);
-  S(retro_set_input_poll); S(retro_set_input_state); S(retro_init); S(retro_load_game); S(retro_run);
-  int n = atoi(argv[3]);
-  if (argc > 6) { dumpFrame = atoi(argv[5]); dumpPath = argv[6]; }
-  FILE* sf = fopen(argv[4], "r");
-  int a, b, c;
-  while (sf && fscanf(sf, "%d %d %d", &a, &b, &c) == 3) script.push_back({a, b, c});
-  if (sf) fclose(sf);
-  retro_set_environment(env); retro_set_video_refresh(video); retro_set_audio_sample(audio);
-  retro_set_audio_sample_batch(audioBatch); retro_set_input_poll(poll); retro_set_input_state(state);
-  retro_init();
-  FILE* rf = fopen(argv[2], "rb");
-  if (!rf) return 2;
-  std::vector<uint8_t> rom;
-  while ((c = fgetc(rf)) != EOF) rom.push_back(static_cast<uint8_t>(c));
-  fclose(rf);
-  retro_game_info gi{};
-  gi.path = argv[2]; gi.data = rom.data(); gi.size = rom.size();
-  if (!retro_load_game(&gi)) return 3;
-  for (frameNo = 0; frameNo < n; frameNo++) {
-    curMask = 0;
-    for (auto& s : script) if (frameNo >= s[0] && frameNo <= s[1]) curMask |= s[2];
-    retro_run();
-  }
-  return 0;
-}
-EOF
-g++ -O2 -std=c++17 -I$L -o ref-tools/front ref-tools/front.cpp -ldl
-# cartuchos sintéticos, um por esquema de bancos (o t7_a2600 confere a RAM; o Stella, a tela)
 cat > ref-tools/synth.py <<'SYNTH_EOF'
 #!/usr/bin/env python3
 # Gera cartuchos sintéticos de teste dos esquemas de bancos do Atari 2600 (um por esquema).
@@ -452,9 +344,10 @@ for f in $(find 6502ts/aux/2600 -name '*.bin' | sort) $(ls 8bw-bin/*.bin | sort)
   n=$(echo "$f" | tr '/ ()?' '_____')
   echo "$n $f" >> ref/list.txt
 done
-while read -r n f; do
-  f=$(echo "$f" | tr '?' ' ')
-  [ -s "ref/$n.txt" ] && continue
-  ./ref-tools/front $L/stella_libretro.so "$f" 300 ref/script.txt 2>/dev/null | grep -E '^[0-9]+ [0-9]+x[0-9]+ ' > "ref/$n.txt" || true
-done < ref/list.txt
-echo "a2600: $(wc -l < ref/list.txt) ROMs com telas de referência em $D/ref"
+# respostas de referência: o gabarito (native/tests/gabarito/a2600: o hash de cada tela, 300 quadros por ROM),
+# em vez de compilar outros emuladores
+HERE=$SCRIPT_DIR
+. "$HERE/gabarito.sh"
+gab_copia a2600
+gab_roms a2600 $(cut -d' ' -f2 ref/list.txt | tr '?' ' ')
+echo "a2600: $(wc -l < ref/list.txt) ROMs com o gabarito em $D/ref"

@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/core/core.h"
 #include "../src/gnw/gnw.h"
 
@@ -382,9 +383,79 @@ struct IoRegua : SmIo {
   void writeR(uint8_t v) override { lastR = v; if (log) hR = fnv4(fnv4(hR, t), v); }
 };
 
+// roda um programa aleatório no Índigo e devolve a linha no formato do vetores.txt (sem tipo e semente)
+static std::string casoIndigo(int tipo, uint32_t seed, int ciclos) {
+  Xs rng{seed};
+  std::vector<uint8_t> rom(0x1000), mel(0x100), ram(0x80);
+  const int prgSize = tipo == 0 ? 0x740 : 0x1000;
+  for (int i = 0; i < 0x1000; i++) {
+    uint32_t b = rng();
+    if ((b & 0x80) && (rng() & 3)) b &= 0x7F;
+    rom[i] = i < prgSize ? static_cast<uint8_t>(b) : 0;
+  }
+  for (auto& v : mel) v = static_cast<uint8_t>(rng() & 0x3F);
+  for (auto& v : ram) v = static_cast<uint8_t>(rng() & 0xF);
+  IoRegua io;
+  const Cpu cpu = tipo == 0 ? Cpu::SM5A : tipo == 1 ? Cpu::SM510 : tipo == 2 ? Cpu::SM511 : Cpu::SM512;
+  Sm5xx m(cpu, &io);
+  rom.resize(prgSize);
+  m.setRom(rom, tipo >= 2 ? mel : std::vector<uint8_t>{});
+  m.setRMask(tipo == 1 ? 2 : -1);
+  m.powerOn();
+  for (int i = 0; i < 0x80; i++) m.setRam(i, ram[i]);
+  io.log = true;
+  uint32_t hL = 0x811C9DC5u;
+  uint16_t segs[32];
+  for (io.t = 0; io.t < static_cast<uint32_t>(ciclos); io.t++) {
+    if (io.t && (io.t & 8191) == 0) m.reset();
+    m.run(1, [] {});
+    if ((io.t & 31) == 31) {
+      m.lcdOutputs(segs);
+      for (int i = 0; i < 32; i++) hL = fnv4(hL, segs[i]);
+    }
+  }
+  char h[40];
+  std::snprintf(h, sizeof h, "%08X %08X %08X", io.hS, io.hR, hL);
+  std::string out = h;
+  for (int v : m.registros()) out += " " + std::to_string(v);
+  out += " ";
+  for (int i = 0; i < 0x80; i++) { char c[4]; std::snprintf(c, 4, "%X", m.ram(i)); out += c; }
+  return out;
+}
+
+// gabarito (ref/gnw.vetores): as respostas do núcleo SM510 do MAME nos mesmos programas aleatórios (1000 por CPU,
+// 60000 ciclos), gravadas pelo Índigo na 2.8.2: uma linha "tipo semente hash" (FNV-1a da linha do vetores.txt)
+static void testReguaGabarito(const std::string& dir) {
+  const int CASOS = 1000, CICLOS = 60000;
+  std::ifstream f(dir + "/ref/gnw.vetores");
+  std::vector<std::string> esperado;
+  for (std::string l; std::getline(f, l);) if (!l.empty()) esperado.push_back(l);
+  const bool gravar = gabarito::gravando();
+  if (esperado.empty() && !gravar) { check(false, "falta o gabarito ref/gnw.vetores (rode tools/t7_gnw.sh)"); return; }
+  std::string gravado;
+  int casos = 0, iguais = 0;
+  for (int i = 0; i < CASOS; i++)
+    for (int tipo = 0; tipo < 4; tipo++) {
+      const uint32_t seed = uint32_t((tipo + 1) * 1000 + i);
+      const std::string linha = casoIndigo(tipo, seed, CICLOS);
+      uint32_t h = 2166136261u;
+      for (unsigned char ch : linha) { h ^= ch; h *= 16777619u; }
+      char l[48];
+      std::snprintf(l, sizeof l, "%d %u %08x", tipo, seed, h);
+      if (gravar) { gravado += std::string(l) + "\n"; continue; }
+      const bool ok = size_t(casos) < esperado.size() && esperado[size_t(casos)] == l;
+      if (!ok && casos - iguais < 5) std::printf("  gabarito: CPU %d semente %u difere\n", tipo, seed);
+      casos++;
+      iguais += ok;
+    }
+  if (gravar) { gabarito::grava("gnw", "gnw.vetores", gravado); return; }
+  std::printf("gabarito (MAME): %d de %d programas aleatórios iguais, %d ciclos cada\n", iguais, casos, CICLOS);
+  check(casos > 0 && iguais == casos && casos == int(esperado.size()), "gabarito (MAME): programas aleatórios iguais");
+}
+
 static void testRegua(const std::string& arq) {
   std::ifstream f(arq);
-  if (!f) { std::printf("(sem %s: rode tools/t7_gnw.sh para comparar com o MAME)\n", arq.c_str()); return; }
+  if (!f) { testReguaGabarito(arq.substr(0, arq.find_last_of('/'))); return; }
   int casos = 0, iguais = 0, ciclos = 40000;
   std::string linha;
   int porTipo[4] = {}, okTipo[4] = {};

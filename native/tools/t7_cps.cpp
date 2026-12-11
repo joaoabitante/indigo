@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <vector>
 
+#include "gabarito.h"
 #include "core/zip.h"
 #include "cps/cps.h"
 #include "cps/cps2crypt.h"
@@ -139,6 +140,20 @@ static void testCrypt(const std::string& dir) {
     std::vector<uint8_t> dec;
     const Cps2Key k = cps2ParseKey(key);
     cps2Decrypt(enc, dec, k);
+    if (ref.empty()) {
+      // gabarito: ref/crypt<i>.hash, o FNV-1a do bloco decifrado (a resposta do MAME, gravada pelo Índigo)
+      uint32_t h = 2166136261u;
+      for (uint8_t b : dec) { h ^= b; h *= 16777619u; }
+      char t[24];
+      std::snprintf(t, sizeof t, "%zu %08x", dec.size(), h);
+      if (gabarito::gravando()) { gabarito::grava("cps", "crypt" + std::to_string(i) + ".hash", std::string(t) + "\n"); vec++; continue; }
+      std::ifstream gf(dir + "/ref/crypt" + std::to_string(i) + ".hash");
+      std::string a, b;
+      const bool ok = bool(gf >> a >> b) && a + " " + b == t;
+      check(k.valid && ok, "CPS2: decifração igual ao gabarito (MAME), chave " + std::to_string(i));
+      vec++;
+      continue;
+    }
     size_t diff = 0;
     for (size_t j = 0; j < dec.size() && j < ref.size(); j++) diff += dec[j] != ref[j];
     check(k.valid && dec.size() == ref.size() && diff == 0,

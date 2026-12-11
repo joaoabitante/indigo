@@ -17,9 +17,11 @@ import { transferStatus, sendCartridge, sendShelf, receiveCartridge, cancelTrans
 import { ConsoleMenu } from './consolemenu.js';
 import { esc, imgSrc } from './safe.js';
 import { initDownloads } from './downloads.js';
+import { initRelatos } from './relatos.js';
 
 const $ = (id) => document.getElementById(id);
 try { initDownloads(); } catch {}  // área de download do app (não pode atrapalhar o emulador)
+try { initRelatos(); } catch {}  // relatos de teste (não pode atrapalhar o emulador)
 const img32 = new Uint32Array(240 * 160); // quadro da tela de espera
 const mainR = new Renderer($('screen'));
 let tvR = null;          // criado ao abrir o Modo TV

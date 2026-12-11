@@ -5,14 +5,14 @@
 #    (precisa do código do GCC baixado pelo t7_32x.sh, para o ponto flutuante por software)
 #  - PeterLemon/PSX: testes de CPU prontos (.exe) que mostram PASS/FAIL na tela, sem BIOS
 #  - bios/teste.bin: a BIOS de teste do Índigo (t9_ps1_bios.s), para partir sem a BIOS da Sony
-#  - ref/: Beetle PSX (Mednafen, libretro; GPL, só como régua) e o frontend t9_ps1_ref; com a BIOS do João em
-#    /root/indigo-env/bios-joao/scph1001.bin (nunca no repositório), grava os quadros de referência ref/*.ppm
+#  - ref/: o gabarito (native/tests/gabarito/ps1, veja tools/gabarito.sh): o hash dos quadros com a BIOS do João
+#    (/root/indigo-env/bios-joao/scph1001.bin, nunca no repositório). Não compila nem roda outros emuladores
 # Depois: indigo-t9_ps1 /root/indigo-env/roms/ps1
 set -e
 DEST=${1:-/root/indigo-env/roms/ps1}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BIOS=${PS1_BIOS:-/root/indigo-env/bios-joao/scph1001.bin}
-mkdir -p "$DEST/bios" "$DEST/ref/bin" "$DEST/ref/sys"
+mkdir -p "$DEST/bios" "$DEST/ref"
 cd "$DEST"
 
 command -v mipsel-linux-gnu-g++ >/dev/null || apt-get install -y --no-install-recommends gcc-mipsel-linux-gnu g++-mipsel-linux-gnu binutils-mipsel-linux-gnu >/dev/null
@@ -33,25 +33,9 @@ mipsel-linux-gnu-ld -EL -Ttext=0xBFC00000 -e inicio -o bios/bios.elf bios/bios.o
 mipsel-linux-gnu-objcopy -O binary -j .text bios/bios.elf bios/bios.bin
 python3 -I -c "import sys; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'wb').write(d+bytes(512*1024-len(d)))" bios/bios.bin bios/teste.bin
 
-# ---------------------------------------------------------------- régua: Beetle PSX
-if [ ! -f ref/beetle/mednafen_psx_libretro.so ]; then
-  [ -d ref/beetle ] || git clone -q --depth 1 https://github.com/libretro/beetle-psx-libretro ref/beetle
-  make -C ref/beetle -j4 HAVE_HW=0 HAVE_LIGHTREC=0 HAVE_CHD=1 HAVE_OPENGL=0 HAVE_VULKAN=0 >/dev/null
-fi
-gcc -O2 -o ref/bin/t9_ps1_ref "$HERE/t9_ps1_ref.c" -ldl
-if [ -f "$BIOS" ]; then
-  ln -sf "$BIOS" ref/sys/scph5501.bin
-  # quadros finais dos testes de GPU estáticos (o Beetle carrega o .exe depois da BIOS, como o Índigo)
-  for t in clipping gp0-e1 gpustat lines mask-bit quad rectangles texture-flip texture-overflow transparency \
-           triangle uv-interpolation version-detect vram-to-vram-overlap; do
-    [ -f "ref/gpu-$t.ppm" ] || ref/bin/t9_ps1_ref ref/beetle/mednafen_psx_libretro.so ref/sys build/exe/gpu-$t.exe 600 "ref/gpu-$t.ppm" 2>/dev/null
-  done
-  # menu da BIOS com a tampa aberta (disco de áudio vazio, aberto logo depois de ligar)
-  if [ ! -f ref/menu.ppm ]; then
-    python3 -I -c "open('ref/silencio.bin','wb').write(bytes(2352*300)); open('ref/silencio.cue','w').write('FILE \"silencio.bin\" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n')"
-    REF_EJECT=1 ref/bin/t9_ps1_ref ref/beetle/mednafen_psx_libretro.so ref/sys ref/silencio.cue 1100 ref/menu.ppm 2>/dev/null
-  fi
-else
-  echo "sem a BIOS em $BIOS: os quadros de referência do Beetle ficam para depois"
-fi
+# respostas de referência: o gabarito (native/tests/gabarito/ps1: o hash dos quadros que precisam da BIOS do
+# console, gravado pelo Índigo com a BIOS do João), em vez de compilar outros emuladores
+. "$HERE/gabarito.sh"
+gab_copia ps1
+[ -f "$BIOS" ] || echo "sem a BIOS em $BIOS: os testes com a BIOS do console ficam de fora"
 echo "testes do PlayStation prontos em $DEST"

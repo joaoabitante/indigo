@@ -30,6 +30,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/core/core.h"
 #include "../src/ps1/ps1.h"
 #include "../src/ps1/system.h"
@@ -91,6 +92,23 @@ uint32_t frameHash(const Core& c) {
   const uint32_t* p = c.framebuffer();
   for (int i = 0; i < c.width() * c.height(); i++) { h ^= p[i]; h *= 16777619u; }
   return h;
+}
+constexpr const char* SUITE_GAB = "ps1";
+// gabarito dos quadros que só existem com a BIOS do console (ref/<nome>.hash: o hash do quadro, as respostas do
+// Beetle PSX gravadas pelo Índigo com a BIOS do João; nenhuma imagem da BIOS fica no repositório). Sem o arquivo,
+// avisa como gravar.
+void confereGabarito(const std::string& dir, const std::string& nome, const Core& c, const std::string& oque) {
+  char h[16];
+  std::snprintf(h, sizeof h, "%08x", frameHash(c));
+  if (gabarito::gravando()) { gabarito::grava(SUITE_GAB, nome + ".hash", std::string(h) + "\n"); return; }
+  std::ifstream f(dir + "/ref/" + nome + ".hash");
+  std::string g;
+  if (!(f >> g)) {
+    check(false, oque + ": falta o gabarito ref/" + nome + ".hash (grave com INDIGO_GRAVAR_GABARITO e a BIOS do console)");
+    return;
+  }
+  check(g == h, oque + " igual ao gabarito (Beetle)");
+  std::printf("%s: quadro %s ao gabarito (Beetle)\n", oque.c_str(), g == h ? "igual" : "DIFERENTE");
 }
 // fração de pontos iguais (5 bits por canal) no melhor deslocamento de a dentro de b (bordas do Beetle)
 double similarity(const Image& a, const Image& b) {
@@ -490,6 +508,8 @@ int main(int argc, char** argv) {
         check(sim > 0.80, "BIOS: menu parecido com o do Beetle (" + std::to_string(int(sim * 100)) + "%; as bolas se mexem)");
         std::printf("BIOS: menu %.1f%% igual ao do Beetle; %.0f quadros/s (%.1fx a velocidade do console)\n", sim * 100, 1100 / s,
                     1100 / s / 59.83);
+      } else {
+        confereGabarito(dir, "menu", core, "BIOS: menu");
       }
     }
     // ps1-tests com o psx.log do console
@@ -663,8 +683,11 @@ int main(int argc, char** argv) {
           const double sim = similarity(frameOf(core), bq);
           check(sim > 0.995, n + ": quadro " + std::to_string(sim * 100) + "% igual ao do Beetle");
           std::printf("; quadro %.2f%% igual ao do Beetle", sim * 100);
+          std::printf("\n");
+        } else {
+          std::printf("\n");
+          confereGabarito(dir, n, core, n);
         }
-        std::printf("\n");
       }
       // resolução interna 2x e 4x: a VRAM de verdade igual à de 1x (o programa não vê diferença) e, na imagem
       // ampliada, o ponto do canto de cada bloco (o que o console amostra) igual à imagem de 1x
@@ -704,9 +727,10 @@ int main(int argc, char** argv) {
         const std::string n = std::string("gpu-") + t;
         Image bq;
         const auto exe = readAll(dir + "/build/exe/" + n + ".exe");
-        if (exe.empty() || !readPpm(dir + "/ref/" + n + ".ppm", bq)) continue;
+        if (exe.empty()) continue;
         Ps1Core core(exe, n, nullptr);
         for (int f = 0; f < 600; f++) core.runFrame();
+        if (!readPpm(dir + "/ref/" + n + ".ppm", bq)) { confereGabarito(dir, n + "-600", core, n + " (600 quadros)"); continue; }
         const double sim = similarity(frameOf(core), bq);
         check(sim > 0.98, n + ": quadro " + std::to_string(sim * 100) + "% igual ao do Beetle");
         std::printf("GPU %-22s quadro %.2f%% igual ao do Beetle\n", t, sim * 100);

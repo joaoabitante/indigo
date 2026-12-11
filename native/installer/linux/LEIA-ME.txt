@@ -1,7 +1,6 @@
 ÍNDIGO PARA LINUX - versão @VERSAO@ (x86_64; PC e Steam Deck)
-Consoles: SNES, NES, Game Boy, Game Boy Color, Game Boy Advance, Master System, Game Gear, Neo Geo Pocket,
-Mega Drive, 32X, Sega CD, PC Engine (e CD), Neo Geo (e CD), Capcom CPS1/CPS2, PlayStation, 3DO (experimental),
-Atari 2600/7800/Lynx, MSX, ColecoVision, SG-1000, WonderSwan, Vectrex, Virtual Boy e Pokémon Mini.
+46 sistemas, do Atari 2600 ao Dreamcast e ao Nintendo DS (a lista completa está em https://indigo.nexus).
+Intellivision e Tiger Game.com ainda são experimentais.
 
 Como usar
 - Descompacte o .tar.gz numa pasta e abra o programa "indigo" (dois cliques ou ./indigo no terminal).
@@ -31,6 +30,9 @@ Requisitos
 
 Nuvem dos saves
 - Nesta primeira versão para Linux a nuvem dos saves ainda não funciona (o backup .indigo funciona).
+
+Conquistas (RetroAchievements)
+- Ainda não funcionam no Linux (só no Windows e no Android). O menu "Conquistas..." avisa isso.
 
 Teclado
 - Setas: direcional    X: A    Z: B    A / S: L / R    Enter: Start    Backspace: Select

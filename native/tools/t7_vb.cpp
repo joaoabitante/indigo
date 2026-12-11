@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "gabarito.h"
 #include "../src/vb/vb.h"
 
 using namespace indigo;
@@ -90,17 +91,41 @@ uint32_t scriptKeys(int f) {
 
 // compara com o Mednafen (beetle-vb): canal vermelho dos dois olhos lado a lado a cada "passo" quadros.
 // Devolve o número de quadros diferentes (e imprime o primeiro).
+// gabarito: <nome>.hash ao lado do <nome>.ref, o hash (FNV-1a do byte de cada ponto dos dois olhos) de cada quadro
+// amostrado: as respostas do Mednafen, gravadas pelo Índigo na 2.8.2. O .ref antigo ainda vale se estiver lá.
 int compareRef(const std::string& romPath, int frames, int step, const std::string& refPath, int* checked) {
   const auto rom = readAll(romPath), ref = readAll(refPath);
   *checked = 0;
-  if (rom.empty() || ref.empty()) return -1;
+  const std::string hashPath = refPath.substr(0, refPath.size() - 4) + ".hash";
+  std::vector<std::string> hashes;
+  {
+    std::ifstream hf(hashPath);
+    for (std::string l; hf >> l;) hashes.push_back(l);
+  }
+  const bool gravar = gabarito::gravando();
+  if (rom.empty() || (ref.empty() && hashes.empty() && !gravar)) return -1;
   VBCore core(rom, nullptr);
   core.setStereoMode(2);
   int bad = 0;
+  std::string gravado;
   for (int f = 0; f < frames; f++) {
     core.setKeys(scriptKeys(f));
     core.runFrame();
     if ((f + 1) % step) continue;
+    if (ref.empty()) {
+      uint32_t h = 2166136261u;
+      for (int i = 0; i < 768 * 224; i++) { h ^= core.framebuffer()[i] & 0xFF; h *= 16777619u; }
+      char t[16];
+      std::snprintf(t, sizeof t, "%08x", h);
+      const size_t k = static_cast<size_t>((f + 1) / step - 1);
+      (*checked)++;
+      if (gravar) { gravado += std::string(t) + "\n"; continue; }
+      if (k >= hashes.size() || hashes[k] != t) {
+        if (!bad) std::printf("  quadro %d: diferente do gabarito\n", f + 1);
+        bad++;
+      }
+      continue;
+    }
     const size_t off = static_cast<size_t>((f + 1) / step - 1) * 768 * 224;
     if (off + 768 * 224 > ref.size()) break;
     (*checked)++;
@@ -119,6 +144,7 @@ int compareRef(const std::string& romPath, int frames, int step, const std::stri
       bad++;
     }
   }
+  if (gravar) gabarito::grava("vb", hashPath, gravado);
   return bad;
 }
 
@@ -332,7 +358,7 @@ void romTests(const std::string& dir) {
       {"cputeste.vb", "cputeste.ref", 50, 10},
       {"vipteste.vb", "vipteste.ref", 600, 3},
   };
-  std::printf("Comparação quadro a quadro com o Mednafen (beetle-vb, dois olhos):\n");
+  std::printf("Comparação quadro a quadro com o gabarito (respostas do Mednafen/beetle-vb, dois olhos):\n");
   for (const Ref& r : REFS) {
     int n = 0;
     const int bad = compareRef(dir + "/" + r.rom, r.frames, r.step, dir + "/" + r.ref, &n);

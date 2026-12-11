@@ -33,6 +33,7 @@ public:
 
   CPU cpu;
   bool dirty = false;  // o SA-1 mudou a BW-RAM (save da bateria)
+  uint8_t iramPeek(uint32_t off) const { return iram_[off & 0x7FF]; }  // RetroAchievements
 
   // barramento do SA-1
   uint8_t read(uint32_t addr) override;

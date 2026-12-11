@@ -20,6 +20,7 @@
 
 #include "../src/core/backup.h"
 #include "../src/core/zip.h"
+#include "gabarito.h"
 #include "../src/md/m68k.h"
 #include "../src/md/md.h"
 
@@ -224,10 +225,21 @@ void refTests(const std::string& dir, const std::string& only, const std::string
     ls >> minimo;
     if (!only.empty() && only != nome) continue;
     std::vector<uint8_t> rom, ref;
-    if (!readFile(romPath[0] == '/' ? romPath : dir + "/" + romPath, rom) || !readFile(dir + "/ref/" + nome + ".ref", ref)) {
+    // gabarito: ref/<nome>.hash, uma linha por quadro amostrado ("largura altura hash" dos níveis 0..14 de R, G, B,
+    // FNV-1a); o .ref antigo, com os pontos do GPGX, ainda vale se estiver lá
+    std::vector<std::string> hashes;
+    {
+      std::ifstream hf(dir + "/ref/" + nome + ".hash");
+      for (std::string l; std::getline(hf, l);) if (!l.empty()) hashes.push_back(l);
+    }
+    const bool gravar = gabarito::gravando();
+    if (!readFile(romPath[0] == '/' ? romPath : dir + "/" + romPath, rom) ||
+        (!readFile(dir + "/ref/" + nome + ".ref", ref) && hashes.empty() && !gravar)) {
       check(false, nome + ": faltam arquivos");
       continue;
     }
+    std::string gravado;
+    size_t hashPos = 0;
     indigo::md::MDCore core(rom, nullptr);
     core.setSampleRate(48000);
     std::vector<float> l(8192), r(8192);
@@ -247,6 +259,25 @@ void refTests(const std::string& dir, const std::string& only, const std::string
       while (n) { const size_t k = std::min<size_t>(n, 8192); core.pullAudio(l.data(), r.data(), k); n -= k; }
       if ((f + 1) % passo) continue;
       total++;
+      if (ref.empty()) {  // gabarito (ou gravando o gabarito): hash dos níveis do quadro
+        uint32_t hsh = 2166136261u;
+        const uint32_t* fb = core.framebuffer();
+        for (int i = 0; i < core.width() * core.height(); i++) {
+          const uint32_t c = fb[i];
+          const uint32_t q[3] = {((c & 255) * 14 + 127) / 255, (((c >> 8) & 255) * 14 + 127) / 255, (((c >> 16) & 255) * 14 + 127) / 255};
+          for (uint32_t v : q) { hsh ^= v; hsh *= 16777619u; }
+        }
+        char lh[48];
+        std::snprintf(lh, sizeof lh, "%d %d %08x", core.width(), core.height(), hsh);
+        if (gravar) { gravado += std::string(lh) + "\n"; iguais++; continue; }
+        if (hashPos < hashes.size() && hashes[hashPos] == lh) iguais++;
+        else if (primeiro < 0) {
+          primeiro = f + 1; difPrimeiro = 1;
+          std::printf("    quadro %d: gabarito \"%s\", índigo \"%s\"\n", f + 1, hashPos < hashes.size() ? hashes[hashPos].c_str() : "-", lh);
+        }
+        hashPos++;
+        continue;
+      }
       if (pos + 4 > ref.size()) break;
       const int w = ref[pos] | (ref[pos + 1] << 8), h = ref[pos + 2] | (ref[pos + 3] << 8);
       pos += 4;
@@ -294,8 +325,9 @@ void refTests(const std::string& dir, const std::string& only, const std::string
         }
       }
     }
+    if (gravar) gabarito::grava("md", nome + ".hash", gravado);
     char buf[200];
-    if (primeiro < 0) std::snprintf(buf, sizeof buf, "%s: %d de %d quadros iguais ao Genesis Plus GX", nome.c_str(), iguais, total);
+    if (primeiro < 0) std::snprintf(buf, sizeof buf, "%s: %d de %d quadros iguais ao %s", nome.c_str(), iguais, total, ref.empty() ? "gabarito" : "Genesis Plus GX");
     else if (minimo < 100) std::snprintf(buf, sizeof buf, "%s: %d de %d quadros iguais (mínimo %d%%: sensível a poucos ciclos de CPU)", nome.c_str(), iguais, total, minimo);
     else std::snprintf(buf, sizeof buf, "%s: %d de %d quadros iguais (primeira diferença no quadro %d: %ld pontos%s)",
                        nome.c_str(), iguais, total, primeiro, difPrimeiro, difPrimeiro < 0 ? ", tamanho" : "");
@@ -315,7 +347,14 @@ void audioTests(const std::string& dir) {
     std::string nome, romPath;
     if (!(ls >> nome >> romPath)) continue;
     std::vector<uint8_t> rom, ref;
-    if (!readFile(dir + "/ref/" + nome + ".aud", ref)) continue;
+    // gabarito: ref/<nome>.env, o envelope (RMS a cada 735 amostras) em texto; o .aud antigo ainda vale
+    std::vector<double> envGab;
+    {
+      std::ifstream ef(dir + "/ref/" + nome + ".env");
+      for (double v; ef >> v;) envGab.push_back(v);
+    }
+    const bool gravar = gabarito::gravando() && (nome == "sonic" || nome == "platformer");
+    if (!readFile(dir + "/ref/" + nome + ".aud", ref) && envGab.empty() && !gravar) continue;
     if (!readFile(romPath[0] == '/' ? romPath : dir + "/" + romPath, rom)) continue;
     indigo::md::MDCore core(rom, nullptr);
     core.setSampleRate(44100);
@@ -333,6 +372,23 @@ void audioTests(const std::string& dir) {
     }
     const size_t W = 735;
     std::vector<double> ea, eb;
+    if (ref.empty()) {
+      for (size_t i = 0; i + W <= mine.size(); i += W) {
+        double sb = 0;
+        for (size_t k = 0; k < W; k++) sb += double(mine[i + k]) * mine[i + k];
+        eb.push_back(std::sqrt(sb / W));
+      }
+      if (gravar) {
+        std::string o;
+        char t[32];
+        for (double v : eb) { std::snprintf(t, sizeof t, "%.4f\n", v); o += t; }
+        gabarito::grava("md", nome + ".env", o);
+        continue;
+      }
+      ea = envGab;
+      ea.resize(std::min(ea.size(), eb.size()));
+      eb.resize(ea.size());
+    }
     for (size_t i = 0; i + W <= ref.size() / 4 && i + W <= mine.size(); i += W) {
       double sa = 0, sb = 0;
       for (size_t k = 0; k < W; k++) {
@@ -359,7 +415,7 @@ void audioTests(const std::string& dir) {
     for (size_t i = 0; i < ea.size(); i++) { ta += ea[i]; tb += eb[i]; }
     const double ratio = ta > 0 ? tb / ta : 0;
     char buf[200];
-    std::snprintf(buf, sizeof buf, "som de %s: correlação do envelope %.3f, volume %.2f do GPGX", nome.c_str(), best, ratio);
+    std::snprintf(buf, sizeof buf, "som de %s: correlação do envelope %.3f, volume %.2f do %s", nome.c_str(), best, ratio, ref.empty() ? "gabarito" : "GPGX");
     std::printf("  %s\n", buf);
     check(best >= 0.9 && ratio > 0.8 && ratio < 1.25, buf);
   }

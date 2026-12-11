@@ -3,7 +3,7 @@
 //  1. System Cards de teste próprios (cards/card1-4.pce, t7_pcecd_card.asm) que acionam a interface do CD
 //     pelos registradores: SCSI e memórias, CD-DA, ADPCM e Arcade Card. Os bytes de resultado (RAM $2200 e
 //     $2300) são conferidos contra os valores calculados aqui a partir do disco sintético (disco/teste.cue).
-//  2. Os mesmos programas no Mesen 2 (ref/*.mesen.txt, hashes de cada quadro; ref/*.mesen.raw, o som): telas
+//  2. O gabarito (ref/*.mesen.txt, hashes de cada quadro; ref/*.som.txt, resumo do som; veja tools/gabarito.h): telas
 //     comparadas quadro a quadro e o som comparado pelo envelope e pela frequência.
 //  3. Programas de teste do John Brandwood (HuC) que acionam o CD sem BIOS (scsitest, okitest), como System
 //     Card, comparados com o Mesen 2.
@@ -24,6 +24,7 @@
 
 #include "../src/cdrom/cdrom.h"
 #include "../src/core/core.h"
+#include "gabarito.h"
 #include "../src/pcecd/pcecd.h"
 
 using indigo::pcecd::Model;
@@ -52,7 +53,7 @@ std::string hex(const uint8_t* p, size_t n) {
   return s;
 }
 
-// mesmo hash do t7_pcecd_mesen.cc: FNV-1a das cores de 9 bits das 240 linhas
+// mesmo hash do antigo t7_pcecd_mesen.cc (o do gabarito): FNV-1a das cores de 9 bits das 240 linhas
 uint32_t frameHash(indigo::Core& c) {
   const int w = c.width(), step = c.height() == 480 ? 2 : 1, h = c.height() / step;
   uint32_t hash = 2166136261u;
@@ -231,6 +232,32 @@ std::vector<float> readRaw(const std::string& path, std::vector<float>& R) {
   return L;
 }
 
+// resumo do som para o gabarito (o .raw do Mesen 2 tinha ~2 MB por caso): frequência e RMS do trecho do tom e os
+// envelopes do trecho de 160 a 460 quadros, que é o que a conferência usa
+std::string somTexto(const Sound& b, const Sound& eb) {
+  std::string o;
+  char t[96];
+  std::snprintf(t, sizeof t, "%.6f %.6f %.6f %.6f\n", b.freqL, b.freqR, b.rmsL, b.rmsR);
+  o += t;
+  for (const auto* v : {&eb.envL, &eb.envR}) {
+    o += std::to_string(v->size());
+    for (double x : *v) { std::snprintf(t, sizeof t, " %.6f", x); o += t; }
+    o += "\n";
+  }
+  return o;
+}
+bool somDoTexto(const std::string& path, Sound& b, Sound& eb) {
+  std::ifstream f(path);
+  if (!(f >> b.freqL >> b.freqR >> b.rmsL >> b.rmsR)) return false;
+  for (auto* v : {&eb.envL, &eb.envR}) {
+    size_t n = 0;
+    if (!(f >> n) || n > 100000) return false;
+    v->resize(n);
+    for (double& x : *v) if (!(f >> x)) return false;
+  }
+  return true;
+}
+
 // correlação dos envelopes normalizados (com o melhor atraso de até 6 quadros)
 double envCorr(const std::vector<double>& a, const std::vector<double>& b) {
   double best = -2;
@@ -386,36 +413,53 @@ void testCases(const std::string& dir) {
     else if (n == "t2") expectT2(r, n);
     else if (n == "t3") expectT3(r, n, *c, adpcmDisc);
     else if (n.rfind("t4", 0) == 0) expectT4(r, cs.type, n);
-    // tela contra o Mesen 2
+    if (gabarito::gravando()) {  // grava o que o Índigo fez, no formato do ref/ (o som, só o resumo)
+      std::string out;
+      for (size_t k = 0; k < run.hashes.size(); k++) {
+        char line[48];
+        std::snprintf(line, sizeof line, "%zu %d %d %08x\n", k, c->width(), 240, run.hashes[k]);
+        out += line;
+      }
+      gabarito::grava("pcecd", n + ".mesen.txt", out);
+      if (n == "t2" || n == "t3") {
+        const size_t from = size_t(n == "t2" ? 185 : 300) * 800, to = size_t(n == "t2" ? 285 : 690) * 800;
+        gabarito::grava("pcecd", n + ".som.txt",
+                        somTexto(analyze(run.l, run.r, from, to), analyze(run.l, run.r, 160 * 800, 460 * 800)));
+      }
+      continue;
+    }
+    // tela contra o gabarito (respostas do Mesen 2)
     const auto ref = readRef(dir + "/ref/" + n + ".mesen.txt");
     if (ref.empty()) { check(false, n + ": falta ref/" + n + ".mesen.txt (rode o t7_pcecd.sh)"); continue; }
     bool lastOk;
     int firstBad;
     const int same = compareFrames(run.hashes, ref, lastOk, firstBad);
-    std::printf("%-10s %3d de %3zu quadros iguais ao Mesen 2%s\n", cs.name, same, run.hashes.size(), lastOk ? "" : " (último diferente)");
-    check(lastOk, n + ": tela final igual ao Mesen 2 (primeira diferença no quadro " + std::to_string(firstBad) + ")");
-    check(same >= int(run.hashes.size()) * 9 / 10, n + ": 90% dos quadros iguais ao Mesen 2");
+    std::printf("%-10s %3d de %3zu quadros iguais ao gabarito%s\n", cs.name, same, run.hashes.size(), lastOk ? "" : " (último diferente)");
+    check(lastOk, n + ": tela final igual ao gabarito (primeira diferença no quadro " + std::to_string(firstBad) + ")");
+    check(same >= int(run.hashes.size()) * 9 / 10, n + ": 90% dos quadros iguais ao gabarito");
     // som contra o Mesen 2 (CD-DA e ADPCM)
     if (n == "t2" || n == "t3") {
-      std::vector<float> RR;
-      const auto LL = readRaw(dir + "/ref/" + n + ".mesen.raw", RR);
-      if (LL.empty()) { check(false, n + ": falta o som do Mesen 2"); continue; }
       // t2: a faixa 3 (tom) em laço nos quadros ~170-290 e o fader rápido até ~440; t3: o seno em ADPCM no fim
       const size_t from = size_t(n == "t2" ? 185 : 300) * 800, to = size_t(n == "t2" ? 285 : 690) * 800;
-      const Sound a = analyze(run.l, run.r, from, to), b = analyze(LL, RR, from, to);
+      const Sound a = analyze(run.l, run.r, from, to);
       // envelope: o tom e o fader (antes disso o Mesen 2 atrasa o CD-DA de forma variável ao sair das buscas)
-      const Sound ea = analyze(run.l, run.r, 160 * 800, 460 * 800), eb = analyze(LL, RR, 160 * 800, 460 * 800);
+      const Sound ea = analyze(run.l, run.r, 160 * 800, 460 * 800);
+      Sound b{}, eb{};
+      std::vector<float> RR;
+      const auto LL = readRaw(dir + "/ref/" + n + ".mesen.raw", RR);
+      if (!LL.empty()) { b = analyze(LL, RR, from, to); eb = analyze(LL, RR, 160 * 800, 460 * 800); }
+      else if (!somDoTexto(dir + "/ref/" + n + ".som.txt", b, eb)) { check(false, n + ": falta o som do gabarito"); continue; }
       const double cl = envCorr(ea.envL, eb.envL), cr = envCorr(ea.envR, eb.envR);
       if (std::getenv("T7_ENV"))
         for (size_t k = 0; k < ea.envL.size(); k += 10)
           std::printf("  env %zu: %.3f %.3f | %.3f %.3f\n", k + 160, ea.envL[k], ea.envR[k], k < eb.envL.size() ? eb.envL[k] : -1.0, k < eb.envR.size() ? eb.envR[k] : -1.0);
-      std::printf("%-10s som: freq %.1f/%.1f Hz (Mesen %.1f/%.1f), RMS %.3f/%.3f (Mesen %.3f/%.3f), envelope %.3f/%.3f\n",
+      std::printf("%-10s som: freq %.1f/%.1f Hz (gabarito %.1f/%.1f), RMS %.3f/%.3f (gabarito %.3f/%.3f), envelope %.3f/%.3f\n",
                   cs.name, a.freqL, a.freqR, b.freqL, b.freqR, a.rmsL, a.rmsR, b.rmsL, b.rmsR, cl, cr);
       const double fl = n == "t2" ? 440 : 500, fr = n == "t2" ? 660 : 500;
       check(std::fabs(a.freqL - fl) < fl * 0.02 && std::fabs(a.freqR - fr) < fr * 0.02, n + ": frequência do tom");
-      check(std::fabs(a.freqL - b.freqL) < fl * 0.02 && std::fabs(a.freqR - b.freqR) < fr * 0.02, n + ": frequência igual à do Mesen 2");
+      check(std::fabs(a.freqL - b.freqL) < fl * 0.02 && std::fabs(a.freqR - b.freqR) < fr * 0.02, n + ": frequência igual à do gabarito");
       check(a.rmsL > 0.05 && a.rmsR > 0.05, n + ": som audível");
-      if (n == "t2") check(cl > 0.95 && cr > 0.95, n + ": envelope (CD-DA, pausa, fader) igual ao do Mesen 2");
+      if (n == "t2") check(cl > 0.95 && cr > 0.95, n + ": envelope (CD-DA, pausa, fader) igual ao do gabarito");
     }
   }
 }

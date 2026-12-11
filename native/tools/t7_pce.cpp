@@ -5,8 +5,8 @@
 //     exit(0) (opcode $63 com X = 0) ou abort() (opcode $E2) rodando no núcleo inteiro.
 //  3. ROMs homebrew e de teste de hardware (pasta roms/, entre elas rcrtest, tiatest, dmatest, mwrtest e
 //     buftest do John Brandwood, que medem tempos do VDC): 600 quadros comparados um a um (cores de 9 bits)
-//     com o Mesen 2 (ref/*.mesen.txt, a régua) e com o Geargrafx (ref/*.txt, só informativo), gerados pelo
-//     t7_pce.sh.
+//     com o gabarito (ref/*.mesen.txt, copiado de native/tests/gabarito/pce pelo t7_pce.sh: as respostas do
+//     Mesen 2, gravadas pelo Índigo na 2.8.2, quando batiam quadro a quadro; veja tools/gabarito.h).
 //  4. Save state determinístico, estados danificados, ROMs de lixo, BRAM e frequência do PSG.
 // Uso: indigo-t7_pce pasta [cpu|huc|roms|state]
 //      indigo-t7_pce rom.pce shot saida.png [quadros]   (ferramenta: tira um PNG)
@@ -24,6 +24,7 @@
 #include <cmath>
 #include <memory>
 
+#include "gabarito.h"
 #include "../src/pce/huc6280.h"
 #include "../src/pce/pce.h"
 
@@ -308,7 +309,7 @@ uint32_t keysAt(const std::string& script, int frame) {
 }
 
 // ------------------------------------------------------------ comparação com o Geargrafx
-// mesmo hash do t7_pce_ref.c: FNV-1a das cores RGB565 (no modo de 512 pixels, uma linha de cada par)
+// mesmo hash do antigo t7_pce_ref.c: FNV-1a das cores RGB565 (no modo de 512 pixels, uma linha de cada par)
 uint32_t refHash(indigo::Core& c, int& w, int& h) {
   w = c.width();
   const int step = c.height() == 480 ? 2 : 1;
@@ -337,15 +338,26 @@ int compareRef(const std::string& rom, const std::string& refTxt, int frames, in
   while (f >> i >> w >> h >> hs) ref.push_back({int(w), int(h), uint32_t(std::stoul(hs, nullptr, 16))});
   std::unique_ptr<indigo::pce::PceCore> core;
   total = 0; firstBad = -1;
-  if (ref.empty() || !loadCore(rom, core)) return -1;
+  if ((ref.empty() && !gabarito::gravando()) || !loadCore(rom, core)) return -1;
   std::vector<RefFrame> mine;
-  for (int k = 0; k < frames && k < int(ref.size()); k++) {
+  for (int k = 0; k < frames && (gabarito::gravando() || k < int(ref.size())); k++) {
     core->setKeys(keysAt(keys, k));
     core->runFrame();
     int mw, mh;
     const uint32_t hh = refHash(*core, mw, mh);
     mine.push_back({mw, mh, hh});
     if (!pngOnBad.empty() && k == frames - 1) writePng(pngOnBad, core->framebuffer(), core->width(), core->height());
+  }
+  if (gabarito::gravando()) {  // grava o que o Índigo fez, no formato do arquivo de ref/
+    std::string out;
+    char line[64];
+    for (size_t k = 0; k < mine.size(); k++) {
+      std::snprintf(line, sizeof line, "%zu %d %d %08x\n", k, mine[k].w, mine[k].h, mine[k].hash);
+      out += line;
+    }
+    gabarito::grava("pce", refTxt, out);
+    total = int(mine.size()) - 2;
+    return total;
   }
   int best = -1;
   for (int off = -2; off <= 2; off++) {
@@ -382,8 +394,8 @@ void testRoms(const std::string& dir, const std::string& pngDir) {
   for (auto& c : KEY_CASES) cases.push_back({c[0], std::string("-") + c[1], c[2]});
   for (auto& cs : cases) {
     const std::string& r = cs.rom;
-    for (int k = 0; k < 2; k++) {
-      const char* name = k == 0 ? "Mesen 2" : "Geargrafx";
+    for (int k = 0; k < 1; k++) {  // o Geargrafx (k == 1, só informativo) saiu com as réguas
+      const char* name = k == 0 ? "gabarito (Mesen 2)" : "Geargrafx";
       const std::string ref = dir + "/ref/" + r + cs.tag + (k == 0 ? ".mesen.txt" : ".txt");
       int total = 0, firstBad = -1;
       const int same = compareRef(dir + "/roms/" + r, ref, 600, total, firstBad,
@@ -391,7 +403,7 @@ void testRoms(const std::string& dir, const std::string& pngDir) {
       if (same < 0) { std::printf("  %s%s: sem referência do %s\n", r.c_str(), cs.tag.c_str(), name); continue; }
       std::printf("  %-24s %3d de %3d quadros iguais ao %s%s\n", (r + cs.tag).c_str(), same, total, name,
                   firstBad >= 0 ? (" (primeiro diferente: " + std::to_string(firstBad) + ")").c_str() : "");
-      if (k == 0) check(same == total, r + cs.tag + ": quadros diferentes do Mesen 2");
+      if (k == 0) check(same == total, r + cs.tag + ": quadros diferentes do gabarito (Mesen 2)");
     }
   }
 }

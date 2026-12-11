@@ -430,6 +430,19 @@ public:
   void importSave(const std::vector<uint8_t>& b) override { g_->importSave(b); }
   std::vector<uint8_t> saveState() override { return g_->saveState(); }
   void loadState(const std::vector<uint8_t>& s) override { g_->loadState(s); }
+  // RetroAchievements (RC_CONSOLE_GAMEBOY_ADVANCE = 5): $00000-$07FFF = IWRAM (32 KB), $08000-$47FFF = EWRAM
+  // (256 KB), $48000-$57FFF = os primeiros 64 KB do save do cartucho
+  int raConsole() const override { return 5; }
+  uint32_t raRead(uint32_t a, uint8_t* b, uint32_t n) override {
+    const Bus& bus = g_->bus;
+    return raCopy(a, b, n, [&bus](uint32_t x) -> int {
+      const auto at = [](const std::vector<uint8_t>& v, size_t i) -> int { return i < v.size() ? v[i] : 0; };
+      if (x < 0x8000) return at(bus.iwram, x);
+      if (x < 0x48000) return at(bus.ewram, x - 0x8000);
+      if (x < 0x58000) return bus.save ? at(bus.save->data, x - 0x48000) : 0;
+      return -1;
+    });
+  }
 
 private:
   std::unique_ptr<GBA> g_;

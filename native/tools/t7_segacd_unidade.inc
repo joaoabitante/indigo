@@ -8,7 +8,9 @@
 namespace {
 void unitTests() {
   std::ifstream f(g_dir + "/ref/unidade.txt");
-  if (!f) { check(false, "falta ref/unidade.txt (rode o t7_segacd.sh)"); return; }
+  const bool gravar = gabarito::gravando();
+  std::string gravado;
+  if (!f && !gravar) { check(false, "falta ref/unidade.txt (rode o t7_segacd.sh)"); return; }
   std::map<std::string, std::string> ref;
   std::string tipo, hash;
   int k;
@@ -28,7 +30,8 @@ void unitTests() {
     h = un_hash(h, c->cd().reg(0x64));
     char buf[32];
     std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
-    if (ref["asic" + std::to_string(k)] == buf) okA++;
+    if (gravar) gravado += "asic " + std::to_string(k) + " " + buf + "\n";
+    if (gravar || ref["asic" + std::to_string(k)] == buf) okA++;
     else if (firstA < 0) firstA = k;
   }
   std::vector<un_op> ops(20000);
@@ -50,15 +53,17 @@ void unitTests() {
     for (int j = 0; j < 8; j++) h = un_hash(h, p.voicePosition(j));
     char buf[32];
     std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
-    if (ref["pcm" + std::to_string(k)] == buf) okP++;
+    if (gravar) gravado += "pcm " + std::to_string(k) + " " + buf + "\n";
+    if (gravar || ref["pcm" + std::to_string(k)] == buf) okP++;
     else if (firstP < 0) firstP = k;
   }
+  if (gravar) gabarito::grava("segacd", "unidade.txt", gravado);
   char buf[200];
-  std::snprintf(buf, sizeof buf, "ASIC (rotação/escala): %d de %d casos aleatórios iguais ao gfx.c do GPGX (primeiro diferente: %d)",
+  std::snprintf(buf, sizeof buf, "ASIC (rotação/escala): %d de %d casos aleatórios iguais ao gabarito (gfx.c do GPGX) (primeiro diferente: %d)",
                 okA, UN_ASIC_CASOS, firstA);
   std::printf("  %s\n", buf);
   check(okA == UN_ASIC_CASOS, buf);
-  std::snprintf(buf, sizeof buf, "PCM RF5C164: %d de %d casos aleatórios iguais ao pcm.c do GPGX (primeiro diferente: %d)",
+  std::snprintf(buf, sizeof buf, "PCM RF5C164: %d de %d casos aleatórios iguais ao gabarito (pcm.c do GPGX) (primeiro diferente: %d)",
                 okP, UN_PCM_CASOS, firstP);
   std::printf("  %s\n", buf);
   check(okP == UN_PCM_CASOS, buf);

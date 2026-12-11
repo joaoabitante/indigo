@@ -8,6 +8,7 @@
 # uso: bash native/tools/t7_vectrex.sh [pasta]   (depois: indigo-t7_vectrex /root/indigo-env/roms/vectrex)
 set -e
 DEST=${1:-/root/indigo-env/roms/vectrex}
+HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$DEST"
 cd "$DEST"
 export GIT_TERMINAL_PROMPT=0
@@ -75,40 +76,10 @@ open(sys.argv[2], 'w').write('\n'.join(out) + '\n')
 EOF
 python3 -I tools/prep.py flexemu/src/tools/cputest.txt cputest/ct.a09
 node tools/node_modules/asm80/asm80.js -m M6809 -t hex cputest/ct.a09 >/dev/null
-# régua: o vecx (emulador de referência do Vectrex, GPL; compilado só aqui, fora do repositório) roda a BIOS
-# por 15 milhões de instruções e grava o estado da CPU a cada 1000 (PC A B X Y U S DP CC sem H). O teste roda
-# o núcleo com as leituras/gravações de E/S no começo da instrução (como o vecx faz) e compara.
-pega vecx https://github.com/jhawthorn/vecx 9b2894cacf73bdacaba32cb505289c658d981fd9 e6809.c e6809.h vecx.c vecx.h osint.h e8910.h
-mkdir -p tools/vecx
-cp vecx/*.c vecx/*.h tools/vecx/
-sed -i 's/^static einline/einline/' tools/vecx/vecx.c tools/vecx/e6809.c
-sed -i 's/^static unsigned reg_/unsigned reg_/' tools/vecx/e6809.c
-cat > tools/vecx/ref.c <<'REF'
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "vecx.h"
-void e8910_write(int r, int v) { (void)r; (void)v; }
-void osint_render(void) {}
-extern unsigned reg_pc, reg_a, reg_b, reg_x, reg_y, reg_u, reg_s, reg_dp, reg_cc;
-int main(int argc, char** argv) {
-  if (argc < 3) return 2;
-  FILE* f = fopen(argv[1], "rb");
-  if (!f || fread(rom, 1, 8192, f) != 8192) return 1;
-  fclose(f);
-  memset(cart, 0xFF, sizeof cart); /* sem cartucho: o barramento lê $FF */
-  vecx_reset();
-  alg_jch0 = alg_jch1 = alg_jch2 = alg_jch3 = 0x80; /* joysticks no centro */
-  long n = atol(argv[2]);
-  for (long i = 0; i < n; i++) {
-    if (i % 1000 == 0)
-      printf("%04X %02X %02X %04X %04X %04X %04X %02X %02X\n", reg_pc & 0xFFFF, reg_a & 0xFF, reg_b & 0xFF,
-             reg_x & 0xFFFF, reg_y & 0xFFFF, reg_u & 0xFFFF, reg_s & 0xFFFF, reg_dp & 0xFF, reg_cc & 0xDF);
-    vecx_emu(1);
-  }
-  return 0;
-}
-REF
-gcc -O1 -w -o tools/vecx/ref tools/vecx/ref.c tools/vecx/e6809.c tools/vecx/vecx.c
-tools/vecx/ref bios/System.bin 15000000 > vecx_trace.txt
-ls -la cputest/ct.hex bios/System.bin 6809Decoder/src/em_6809.c vecx_trace.txt
+# o vecx (emulador de referência do Vectrex) rodando a BIOS por 15 milhões de instruções: as respostas estão no
+# gabarito (native/tests/gabarito/vectrex, veja tools/gabarito.sh), gravadas pelo Índigo na 2.8.2. Não compila nem
+# roda outros emuladores.
+. "$HERE/gabarito.sh"
+gab_copia vectrex
+gab_roms vectrex bios/System.bin
+ls -la cputest/ct.hex bios/System.bin 6809Decoder/src/em_6809.c

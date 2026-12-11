@@ -50,6 +50,10 @@ public:
   int in(int port) override;
   void out(int port, int v) override;
 
+  // RetroAchievements (mapa do Master System e do Game Gear no rcheevos): 0x0000-0x1FFF = RAM do console
+  // (0xC000 no Z80), 0x2000-0x9FFF = os 32 KB de RAM do cartucho, contínuos
+  uint32_t raRead(uint32_t address, uint8_t* buffer, uint32_t n) const;
+
 private:
   void sync(StateIO& io);
 
@@ -91,6 +95,8 @@ public:
   void importSave(const std::vector<uint8_t>& b) override { m_->importSave(b); }
   std::vector<uint8_t> saveState() override { return m_->saveState(); }
   void loadState(const std::vector<uint8_t>& s) override { m_->loadState(s); }
+  int raConsole() const override { return m_->gg ? 15 : 11; }  // RC_CONSOLE_GAME_GEAR / RC_CONSOLE_MASTER_SYSTEM
+  uint32_t raRead(uint32_t a, uint8_t* b, uint32_t n) override { return m_->raRead(a, b, n); }
 
 private:
   std::unique_ptr<SMS> m_;

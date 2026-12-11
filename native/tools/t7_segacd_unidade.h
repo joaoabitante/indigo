@@ -1,6 +1,6 @@
 /* Casos aleatórios dos testes de unidade do Sega CD (ASIC de gráficos e PCM), em C puro: o mesmo arquivo é usado
- * pelo indigo-t7_segacd (C++) e pelo refunidade (C, com o gfx.c e o pcm.c do Genesis Plus GX), então os dois lados
- * recebem exatamente as mesmas entradas. */
+ * pelo indigo-t7_segacd; o gabarito (ref/unidade.txt, as respostas do gfx.c e do pcm.c do Genesis Plus GX) foi
+ * gravado com estas mesmas entradas. */
 #ifndef T7_SEGACD_UNIDADE_H
 #define T7_SEGACD_UNIDADE_H
 #include <stdint.h>
