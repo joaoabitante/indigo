@@ -208,10 +208,15 @@ const keyMap = {
 };
 let kbMask = 0, touchMask = 0, padMask = 0;
 
+function controlHasFocus(target) {
+  return target?.isContentEditable ||
+    !!target?.closest?.('input, textarea, select, button, a[href], summary, [role="button"], [role="slider"]');
+}
+
 window.addEventListener('keydown', (e) => {
   if (typeof cmenu !== 'undefined' && cmenu.open) { if (cmenu.key(e.code)) e.preventDefault(); return; }
-  if (e.code === 'KeyM' && !(e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) { cmenu.show(); e.preventDefault(); return; }
-  if (e.target && (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range')) return;
+  if (controlHasFocus(e.target)) return;
+  if (e.code === 'KeyM') { cmenu.show(); e.preventDefault(); return; }
   // sem jogo aberto, setas, Enter e Espaço ficam com a página (rolar, abrir links e botões pelo teclado)
   if (!running && (e.code in keyMap || e.code === 'Space')) return;
   if (e.code in keyMap) { kbMask |= 1 << keyMap[e.code]; e.preventDefault(); }
@@ -219,7 +224,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyP') { togglePause(); }
 });
 window.addEventListener('keyup', (e) => {
-  if (e.code in keyMap) { kbMask &= ~(1 << keyMap[e.code]); e.preventDefault(); }
+  if (e.code in keyMap) { kbMask &= ~(1 << keyMap[e.code]); if (!controlHasFocus(e.target)) e.preventDefault(); }
   else if (e.code === 'Space') { kbTurbo = false; }
 });
 window.addEventListener('blur', () => { kbMask = 0; touchMask = 0; kbTurbo = false; });
