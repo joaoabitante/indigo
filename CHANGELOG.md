@@ -2,6 +2,11 @@
 
 Gerado de `web/changelog.js` (o mesmo texto aparece no cartão “Registro” da página).
 
+## [Não publicado]
+
+### Corrigido
+- Preservar a navegação por teclado nos controles do emulador.
+
 ## 11/12/2026 · App 2.9: conquistas do RetroAchievements (em teste)
 
 - Conquistas do RetroAchievements, em teste: entre com a sua conta do retroachievements.org no menu "Conquistas..." (Windows e Android). Modo casual: salvar e carregar estado continuam liberados.
