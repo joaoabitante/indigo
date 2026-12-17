@@ -1759,7 +1759,10 @@ $('tvFit').addEventListener('click', () => {
 });
 window.addEventListener('keydown', (e) => {
   if (cmenu.open) return;
-  if (e.code === 'KeyF') { tvOpen ? closeTv() : openTv(); }
+  if (e.code === 'KeyF') {
+    if (controlHasFocus(e.target) || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing) return;
+    tvOpen ? closeTv() : openTv();
+  }
   else if (e.code === 'Escape' && tvOpen) closeTv();
 });
 window.addEventListener('resize', () => { if (tvOpen) pokeHud(); });
