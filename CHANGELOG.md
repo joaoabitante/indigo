@@ -4,6 +4,8 @@ Gerado de `web/changelog.js` (o mesmo texto aparece no cartão “Registro” da
 
 ## [Não publicado]
 
+- Pede confirmação com data antes de substituir um estado e corrige a retomada do espaço selecionado.
+
 ### Corrigido
 - Preservar a navegação por teclado nos controles do emulador.
 

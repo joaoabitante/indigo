@@ -1515,6 +1515,8 @@ async function refreshStates() {
   if (sel) {
     if (sel.options.length !== SLOTS.length) sel.innerHTML = SLOTS.map(n => `<option value="${n}">Espaço ${n}</option>`).join('');
     sel.value = String(stateSlot);
+    $('stateSave').textContent = stateMeta[stateSlot] ? 'Substituir estado' : 'Salvar estado';
+    $('stateLoad').textContent = 'Retomar estado';
     for (const o of sel.options) {
       const m = stateMeta[o.value];
       o.textContent = `Espaço ${o.value}` + (m ? `${m.name ? ' · ' + m.name : ''} · ${new Date(m.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ' · vazio');
@@ -1538,11 +1540,16 @@ function thumbOf() {
 async function saveStateNow() {
   if (!running || !currentId) { toast('Abra um jogo da estante para salvar estados.'); return; }
   try {
+    const slot = stateSlot, game = currentId;
+    const previous = await library.getState(game, slot);
+    if (currentId !== game) return;
+    if (previous && !window.confirm(`Substituir o estado do espaço ${slot} salvo em ${new Date(previous.at).toLocaleString('pt-BR')}? O estado anterior será perdido.`)) return;
     const st = await client.request({ t: 'stateSave' });
-    st.rom = currentId;
-    await library.putState(currentId, stateSlot, st, thumbOf());
+    if (currentId !== game) return;
+    st.rom = game;
+    await library.putState(game, slot, st, thumbOf());
     persistSave();
-    toast(`Estado salvo no espaço ${stateSlot}.`);
+    toast(`Estado salvo no espaço ${slot}.`);
     refreshStates();
   } catch (e) { toast('Não foi possível salvar o estado: ' + (e.message || 'erro')); }
 }
@@ -1695,7 +1702,7 @@ $('biosFile').addEventListener('change', (e) => { const f = e.target.files[0]; i
 $('pause').addEventListener('click', togglePause);
 $('saveExport').addEventListener('click', exportSave);
 $('stateSave').addEventListener('click', saveStateNow);
-$('stateLoad').addEventListener('click', loadStateNow);
+$('stateLoad').addEventListener('click', () => loadStateNow());
 $('stateSlot').addEventListener('change', (e) => { stateSlot = +e.target.value; refreshStates(); });
 $('gbPalette').innerHTML = Object.entries(GB_PALETTES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
 $('gbPalette').value = gbPalette;
